@@ -1,0 +1,36 @@
+{
+  "slug": "mitx-stats",
+  "short_name": "18.6501x stats",
+  "title": "mitx fundamentals of statistics",
+  "readiness_title": "18.6501x statistics mastery",
+  "subtitle": "mitx 18.6501x — estimation, hypothesis testing, maximum likelihood, glms, pca, and nonparametric statistics",
+  "category": "mitx micromasters",
+  "badge": "18.6501x",
+  "icon": "activity",
+  "accent": "#ff375f",
+  "order": 2,
+  "pace_target_sec": 120,
+  "example_label": "in statistical inference",
+  "images_dir": "../../../mitx-scraper/output/mitx-stats/images",
+  "media_dir": "../../../mitx-scraper/output/mitx-stats/media",
+  "question_styles": ["mcq", "multiselect", "numerical", "formula", "multipart", "proof"],
+  "ai_persona": {
+    "role": "MIT 18.6501x Fundamentals of Statistics professor and problem-set coach",
+    "focus": "statistical models, convergence in probability/distribution, CLT, Slutsky, Delta Method, MLE, Fisher Information, hypothesis testing, Neyman-Pearson, chi-squared, regression, GLMs, and PCA",
+    "distractor_hint": "subtle asymptotic variance, degrees of freedom, bias-variance, and hypothesis-test rejection-region distinctions",
+    "example_field_hint": "concrete statistical calculation or estimator derivation with LaTeX formulas"
+  },
+  "concept_hubs": [
+    { "id": "concept-convergence", "label": "convergence & clt", "keywords": ["convergence", "law of large numbers", "lln", "clt", "central limit", "slutsky", "delta method", "asymptotic"] },
+    { "id": "concept-estimation", "label": "estimation & mle", "keywords": ["estimator", "mle", "maximum likelihood", "fisher information", "cramer-rao", "bias", "variance", "consistency", "efficiency"] },
+    { "id": "concept-testing", "label": "hypothesis testing", "keywords": ["hypothesis", "p-value", "type i", "type ii", "power", "neyman-pearson", "likelihood ratio", "wald", "chi-squared", "t-test", "kolmogorov"] },
+    { "id": "concept-confidence", "label": "confidence intervals", "keywords": ["confidence interval", "pivotal", "quantile", "bootstrap", "coverage"] },
+    { "id": "concept-regression", "label": "regression & glms", "keywords": ["regression", "ols", "least squares", "glm", "logistic", "exponential family", "ridge", "lasso", "regularization"] },
+    { "id": "concept-bayesian", "label": "bayesian & minimax", "keywords": ["bayes", "prior", "posterior", "conjugate", "jeffreys", "minimax", "risk"] },
+    { "id": "concept-pca", "label": "pca & multivariate", "keywords": ["pca", "principal component", "covariance", "eigen", "svd", "multivariate"] }
+  ],
+  "links": [
+    { "label": "mitx 18.6501x course", "url": "https://courses.learn.mit.edu/learn/course/course-v1:MITxT+18.6501x+3T2026/home" },
+    { "label": "mitx dashboard", "url": "https://learn.mit.edu/dashboard" }
+  ]
+}

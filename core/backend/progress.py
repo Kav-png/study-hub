@@ -1,0 +1,473 @@
+"""Per-subject progress persistence, Ebbinghaus spaced-repetition decay, pace scoring, and handlers."""
+
+from __future__ import annotations
+
+import json, math, re, threading, uuid
+from datetime import datetime, timezone
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any, Callable
+
+from core.backend.config import ApiError, atomic_write_json, utc_now
+from core.backend.prompts import clean_str_list
+
+_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[Path, threading.Lock] = {}
+PROGRESS_DICT_KEYS = (
+    "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
+    "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "notebooklm_links",
+)
+_RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
+
+
+def _lock_for(path: Path) -> threading.Lock:
+    resolved = path.resolve()
+    with _LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(resolved)
+        if lock is None:
+            lock = threading.Lock()
+            _PATH_LOCKS[resolved] = lock
+        return lock
+
+
+def _s(body: dict[str, Any], key: str, default: str = "") -> str:
+    return str(body.get(key) or default).strip()
+
+
+def default_progress() -> dict[str, Any]:
+    return {"updated_at": utc_now(), **{k: {} for k in PROGRESS_DICT_KEYS}, "custom_links": []}
+
+
+def _read_unlocked(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        prog = default_progress()
+        atomic_write_json(path, prog)
+        return prog
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        raw = {}
+    return {**default_progress(), **(raw if isinstance(raw, dict) else {})}
+
+
+def _write_unlocked(path: Path, prog: dict[str, Any]) -> dict[str, Any]:
+    prog["updated_at"] = utc_now()
+    atomic_write_json(path, prog)
+    return prog
+
+
+def load_progress(path: Path) -> dict[str, Any]:
+    with _lock_for(path):
+        return _read_unlocked(path)
+
+
+def save_progress(path: Path, prog: dict[str, Any]) -> dict[str, Any]:
+    with _lock_for(path):
+        return _write_unlocked(path, prog)
+
+
+def update_progress(path: Path, fn: Callable[[dict[str, Any]], Any]) -> tuple[dict[str, Any], Any]:
+    with _lock_for(path):
+        prog = _read_unlocked(path)
+        result = fn(prog)
+        _write_unlocked(path, prog)
+        return prog, result
+
+
+def _parse_utc(ts_str: str | None) -> datetime | None:
+    if not ts_str:
+        return None
+    try:
+        return datetime.strptime(ts_str, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def compute_decayed_score(
+    base_score: int | float | None, last_recalled_at: str | None,
+    stability_days: float = 4.0, now_dt: datetime | None = None,
+) -> dict[str, Any]:
+    if base_score is None:
+        return {"effective_score": None, "base_score": None, "decay": 0, "days_since": 0.0, "stability_days": stability_days, "state": "unscored"}
+    base = max(0, min(100, int(round(float(base_score)))))
+    stab = max(1.5, min(60.0, float(stability_days or 4.0)))
+    dt = _parse_utc(last_recalled_at)
+    days = max(0.0, ((now_dt or datetime.now(timezone.utc)) - dt).total_seconds() / 86400.0) if dt else 0.0
+    eff = base if days <= 1.0 else max(0, min(100, int(round(base * (0.25 + 0.75 * math.exp(-(days - 1.0) / stab))))))
+    decay = max(0, base - eff)
+    st = "fresh" if (decay == 0 and days <= 1.5) else "good" if decay <= 10 else "fading" if decay <= 22 else "due"
+    return {"effective_score": eff, "base_score": base, "decay": decay, "days_since": round(days, 2), "stability_days": round(stab, 1), "state": st}
+
+
+def compute_module_decayed_score(
+    mod: dict[str, Any], prog: dict[str, Any], now_dt: datetime | None = None
+) -> dict[str, Any]:
+    """50/50 combined module score (50% individual units avg + 50% end test; provisional when one half exists)."""
+    now = now_dt or datetime.now(timezone.utc)
+    assessments = prog.get("assessments") or {}
+    unit_quizzes = prog.get("unit_quizzes") or {}
+    a = assessments.get(mod["id"])
+    end_dec = (
+        compute_decayed_score(a.get("score"), a.get("last_recalled_at") or a.get("updated_at"), float(a.get("stability_days") or 4.0), now_dt=now)
+        if (a and isinstance(a.get("score"), (int, float)))
+        else compute_decayed_score(None, None, 4.0, now_dt=now)
+    )
+    unit_decs = []
+    for u in (mod.get("units") or []):
+        uq = unit_quizzes.get(u["id"])
+        if uq and isinstance(uq.get("latest_score"), (int, float)):
+            ud = compute_decayed_score(uq.get("latest_score"), uq.get("last_recalled_at") or uq.get("updated_at"), float(uq.get("stability_days") or 4.0), now_dt=now)
+            if ud["effective_score"] is not None:
+                unit_decs.append(ud)
+
+    has_units = len(unit_decs) > 0
+    has_end = end_dec["effective_score"] is not None
+    if not has_units and not has_end:
+        return end_dec
+
+    units_eff = (sum(d["effective_score"] for d in unit_decs) / len(unit_decs)) if has_units else None
+    units_base = (sum(d["base_score"] for d in unit_decs) / len(unit_decs)) if has_units else None
+    units_min_days = min(d["days_since"] for d in unit_decs) if has_units else 0.0
+    units_avg_stab = (sum(d["stability_days"] for d in unit_decs) / len(unit_decs)) if has_units else 4.0
+
+    if has_units and has_end:
+        eff = int(round(0.5 * units_eff + 0.5 * end_dec["effective_score"]))
+        base = int(round(0.5 * units_base + 0.5 * end_dec["base_score"]))
+        days = min(end_dec["days_since"], units_min_days)
+        stab = round((end_dec["stability_days"] + units_avg_stab) / 2.0, 1)
+    elif has_units:
+        eff = int(round(units_eff))
+        base = int(round(units_base))
+        days = units_min_days
+        stab = round(units_avg_stab, 1)
+    else:
+        return end_dec
+
+    decay = max(0, base - eff)
+    st = "fresh" if (decay == 0 and days <= 1.5) else "good" if decay <= 10 else "fading" if decay <= 22 else "due"
+    return {"effective_score": eff, "base_score": base, "decay": decay, "days_since": round(days, 2), "stability_days": stab, "state": st}
+
+
+def next_stability_days(prev: dict[str, Any], score: int, *, strict: bool = True, now_dt: datetime | None = None) -> float:
+    prev_stab = float(prev.get("stability_days") or 4.0)
+    prev_dt = _parse_utc(prev.get("last_recalled_at") or prev.get("updated_at"))
+    elapsed = (((now_dt or datetime.now(timezone.utc)) - prev_dt).total_seconds() / 86400.0) if prev_dt else 0.0
+    if strict:
+        if not prev:
+            return 4.5 if score >= 80 else 3.5 if score >= 60 else 2.5
+        growth = (1.75 if score >= 80 else 1.35 if score >= 60 else 0.85) if elapsed >= 0.5 else (1.12 if score >= 75 else 1.0)
+    else:
+        if not prev_dt:
+            return 4.5 if score >= 80 else 3.5
+        growth = (1.7 if score >= 80 else 1.25) if elapsed >= 0.5 else 1.1
+    return max(2.0, min(45.0, round(prev_stab * growth, 2)))
+
+
+def compute_pace_adjusted_score(attempts: list[dict[str, Any]], timed: bool = True, target_sec: int = 90) -> dict[str, Any]:
+    total = len(attempts)
+    if total == 0:
+        return {"score": 0, "accuracy_score": 0, "pace_delta": 0, "correct": 0, "total": 0, "avg_sec": 0, "total_sec": 0, "per_question": []}
+    fast_cut, pace_cut, slow_cut = int(round(target_sec * (2 / 3))), int(round(target_sec * 1.17)), int(round(target_sec * 1.67))
+    correct, weighted, total_sec, per_q = 0, 0.0, 0, []
+    for a in attempts:
+        is_ok, sec = bool(a.get("is_correct")), max(1, int(round(float(a.get("seconds") or target_sec))))
+        total_sec += sec; correct += int(is_ok)
+        label, base_m = (
+            ("untimed", 1.0) if not timed else ("fast", 1.05) if sec <= fast_cut else
+            ("on pace", 1.0) if sec <= pace_cut else ("slow", 0.92) if sec <= slow_cut else ("over pace", 0.82)
+        )
+        mult = base_m if is_ok else 0.0
+        weighted += mult
+        per_q.append({"q_id": a.get("q_id"), "is_correct": is_ok, "seconds": sec, "pace_label": label, "multiplier": mult})
+    acc, adj = int(round((correct / total) * 100)), max(0, min(100, int(round((weighted / total) * 100))))
+    return {"score": adj, "accuracy_score": acc, "pace_delta": adj - acc, "correct": correct, "total": total, "avg_sec": int(round(total_sec / total)), "total_sec": total_sec, "per_question": per_q}
+
+
+def parse_feedback_payload(raw_text: str) -> dict[str, Any]:
+    text, parsed = raw_text.strip(), None
+    for pat, grp in ((r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", 1), (r"\{[\s\S]*\}", 0)):
+        if parsed is None and (m := re.search(pat, text, re.IGNORECASE)):
+            try:
+                parsed = json.loads(m.group(grp))
+            except json.JSONDecodeError:
+                parsed = None
+    if isinstance(parsed, dict) and "score" in parsed:
+        return {
+            "score": max(0, min(100, int(round(float(parsed["score"]))))),
+            "summary": str(parsed.get("summary") or "").strip(),
+            "strengths": clean_str_list(parsed.get("strengths")),
+            "gaps": clean_str_list(parsed.get("gaps")),
+            "next_steps": clean_str_list(parsed.get("next_steps")),
+            "skill_breakdown": parsed.get("skill_breakdown") or [],
+        }
+    m_score = (
+        re.search(r"(?:score|grade|rating)[^\d]{0,12}(\d{1,3})\s*(?:/\s*100|%)", text, re.IGNORECASE)
+        or re.search(r"\b(\d{1,3})\s*/\s*100\b", text)
+    )
+    if not m_score:
+        raise ValueError("Could not find a JSON feedback block or a '/100' score in the pasted text.")
+    return {"score": max(0, min(100, int(m_score.group(1)))), "summary": text[:1500], "strengths": [], "gaps": [], "next_steps": [], "skill_breakdown": []}
+
+
+def _record_assessment_in_place(prog: dict[str, Any], item_id: str, assessment: dict[str, Any], source: str) -> dict[str, Any]:
+    prev = prog["assessments"].get(item_id) or {}
+    ts, score, summary = utc_now(), max(0, min(100, int(round(float(assessment["score"]))))), str(assessment.get("summary") or "").strip()
+    history = [{"score": score, "source": source, "ts": ts, "summary": summary[:200]}, *(prev.get("history") or [])][:20]
+    entry = {
+        "score": score, "summary": summary, "strengths": list(assessment.get("strengths") or []),
+        "gaps": list(assessment.get("gaps") or []), "next_steps": list(assessment.get("next_steps") or []),
+        "skill_breakdown": list(assessment.get("skill_breakdown") or []), "source": source,
+        "updated_at": ts, "last_recalled_at": ts, "stability_days": next_stability_days(prev, score, strict=True),
+        "recall_count": int(prev.get("recall_count") or 0) + 1, "history": history,
+    }
+    prog["assessments"][item_id] = entry
+    return entry
+
+
+def _apply_recall_in_place(prog: dict[str, Any], item_id: str = "", kind: str = "reread", unit_id: str = "") -> None:
+    ts, now_dt = utc_now(), datetime.now(timezone.utc)
+    if item_id and item_id in prog["assessments"]:
+        a = dict(prog["assessments"][item_id])
+        prev_stab = float(a.get("stability_days") or 4.0)
+        dec = compute_decayed_score(a.get("score"), a.get("last_recalled_at") or a.get("updated_at"), prev_stab, now_dt=now_dt)
+        base = dec["base_score"] or int(a.get("score") or 0)
+        eff = dec["effective_score"] if dec["effective_score"] is not None else base
+        ratio, g_spaced, g_same = _RECALL_RULES.get(kind, _RECALL_RULES["unit_quiz"])
+        rec = min(base, int(round(eff + (base - eff) * ratio))) if (ratio < 1.0 and dec["decay"] > 0) else base
+        a.update({
+            "score": max(eff, rec), "last_recalled_at": ts,
+            "stability_days": max(2.5, min(45.0, round(prev_stab * (g_spaced if dec["days_since"] >= 0.5 else g_same), 2))),
+            "recall_count": int(a.get("recall_count") or 1) + 1, "last_recall_kind": kind,
+        })
+        prog["assessments"][item_id] = a
+    if unit_id and unit_id in prog["unit_quizzes"]:
+        uq = dict(prog["unit_quizzes"][unit_id])
+        if isinstance(uq.get("latest_score"), (int, float)):
+            uq["last_recalled_at"] = ts
+            uq["stability_days"] = max(2.5, min(45.0, round(float(uq.get("stability_days") or 4.0) * (1.2 if kind == "reread" else 1.35), 2)))
+            prog["unit_quizzes"][unit_id] = uq
+
+
+# Subject-scoped HTTP handlers (ctx: SubjectContext)
+def handle_put_progress(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    def mutate(p: dict[str, Any]) -> None:
+        for k in PROGRESS_DICT_KEYS:
+            if k in body and isinstance(body[k], dict):
+                p[k] = body[k]
+        if "custom_links" in body and isinstance(body["custom_links"], list):
+            p["custom_links"] = body["custom_links"]
+    return update_progress(ctx.progress_path, mutate)[0]
+
+
+def handle_recall(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    k = _s(body, "kind", "reread").lower()
+    kind = k if k in _RECALL_RULES else "reread"
+    return update_progress(ctx.progress_path, lambda p: _apply_recall_in_place(p, item_id=_s(body, "item_id"), kind=kind, unit_id=_s(body, "unit_id")))[0]
+
+
+def handle_unit_read(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    uid, mid, is_read = _s(body, "unit_id"), _s(body, "module_id"), bool(body.get("read"))
+    def mutate(p: dict[str, Any]) -> None:
+        if is_read:
+            p["read_units"][uid] = True
+            if mid or uid:
+                _apply_recall_in_place(p, item_id=mid, kind="reread", unit_id=uid)
+        else:
+            p["read_units"].pop(uid, None)
+    return update_progress(ctx.progress_path, mutate)[0]
+
+
+def handle_skill_check(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    k, chk = _s(body, "key"), bool(body.get("checked"))
+    return update_progress(ctx.progress_path, lambda p: p["checked_skills"].__setitem__(k, True) if chk else p["checked_skills"].pop(k, None))[0]
+
+
+def handle_note(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    return update_progress(ctx.progress_path, lambda p: p["notes"].__setitem__(_s(body, "item_id"), str(body.get("note") or "")))[0]
+
+
+def handle_draft_answer(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    iid, qi, ans = _s(body, "item_id"), str(body.get("q_idx") or "0"), str(body.get("answer") or "")
+    return update_progress(ctx.progress_path, lambda p: p["draft_answers"].setdefault(iid, {}).__setitem__(qi, ans))[0]
+
+
+def handle_assessment(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    iid = _s(body, "item_id")
+    if not iid or "score" not in body:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id and score are required")
+    prog, entry = update_progress(ctx.progress_path, lambda p: _record_assessment_in_place(p, iid, body, str(body.get("source") or "manual")))
+    return {"assessment": entry, "progress": prog}
+
+
+def handle_pop_key(ctx: Any, bucket: str, field: str, body: dict[str, Any]) -> dict[str, Any]:
+    return update_progress(ctx.progress_path, lambda p: p[bucket].pop(_s(body, field), None))[0]
+
+
+def handle_import_feedback(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    iid, raw = _s(body, "item_id"), _s(body, "raw_text")
+    if not iid or not raw:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id and raw_text are required")
+    try:
+        parsed_fb = parse_feedback_payload(raw)
+    except ValueError as exc:
+        raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+    prog, entry = update_progress(ctx.progress_path, lambda p: _record_assessment_in_place(p, iid, parsed_fb, "gemini_paste"))
+    return {"assessment": entry, "progress": prog}
+
+
+def handle_flashcard_status(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    cid, iid, st = _s(body, "card_id"), _s(body, "item_id"), _s(body, "status")
+    def mutate(p: dict[str, Any]) -> None:
+        (p["flashcard_status"].__setitem__(cid, st) if st in ("mastered", "review") else p["flashcard_status"].pop(cid, None))
+        if st == "mastered" and iid:
+            _apply_recall_in_place(p, item_id=iid, kind="flashcard")
+    return update_progress(ctx.progress_path, mutate)[0]
+
+
+def handle_flashcard_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    iid, front, back = _s(body, "item_id"), _s(body, "front"), _s(body, "back")
+    if not iid or not front or not back:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id, front, and back are required")
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        cards = list(p["custom_flashcards"].get(iid) or [])
+        card = {
+            "id": f"ufc-{iid}-{datetime.now(timezone.utc).strftime('%H%M%S')}-{len(cards) + 1}",
+            "front": front, "back": back, "tag": _s(body, "tag", "custom"), "unit_index": body.get("unit_index"),
+            "match_type": _s(body, "match_type", "snippet"), "match_key": _s(body, "match_key", front).lower()[:140], "custom": True,
+        }
+        p["custom_flashcards"][iid] = [*cards, card][-40:]
+        return card
+    prog, card = update_progress(ctx.progress_path, mutate)
+    return {"card": card, "progress": prog}
+
+
+def handle_link_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    src, tgt, label = _s(body, "source"), _s(body, "target"), _s(body, "label")[:60]
+    if not src or not tgt or src == tgt:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "select two different nodes to link")
+    def mutate(p: dict[str, Any]) -> None:
+        links = list(p.get("custom_links") or [])
+        if not any({l.get("source"), l.get("target")} == {src, tgt} for l in links):
+            p["custom_links"] = [*links, {"id": f"link-{len(links) + 1}-{datetime.now(timezone.utc).strftime('%H%M%S')}", "source": src, "target": tgt, "label": label, "ts": utc_now()}]
+    return update_progress(ctx.progress_path, mutate)[0]
+
+
+def handle_link_remove(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    lid = _s(body, "id")
+    return update_progress(ctx.progress_path, lambda p: p.__setitem__("custom_links", [l for l in (p.get("custom_links") or []) if l.get("id") != lid]))[0]
+
+
+def handle_notebooklm_link(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    key, url = _s(body, "key"), _s(body, "url")
+    if not key:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "key is required")
+    if url and not re.match(r"^https?://", url, re.I):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "url must start with http:// or https://")
+    return update_progress(
+        ctx.progress_path,
+        lambda p: p["notebooklm_links"].__setitem__(key, url) if url else p["notebooklm_links"].pop(key, None),
+    )[0]
+
+
+def handle_unit_quiz_submit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    uid, attempts = _s(body, "unit_id"), body.get("attempts") or []
+    default_target = int(ctx.manifest.get("pace_target_sec") or 90)
+    timed, target_sec, mid = bool(body.get("timed", True)), max(20, min(300, int(body.get("target_sec") or default_target))), _s(body, "module_id")
+    if not uid or not attempts:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "unit_id and attempts are required")
+    scoring = compute_pace_adjusted_score(attempts, timed=timed, target_sec=target_sec)
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        uq = dict(p["unit_quizzes"].get(uid) or {})
+        cstats = dict(uq.get("concept_stats") or {})
+        for a in attempts:
+            if not (tag := str(a.get("concept_tag") or "").strip()):
+                continue
+            cs = dict(cstats.get(tag) or {"right": 0, "wrong": 0, "avg_sec": 0, "attempts": 0})
+            k, prev_n = ("right" if a.get("is_correct") else "wrong"), int(cs.get("attempts", 0))
+            sec = max(1, int(round(float(a.get("seconds") or target_sec))))
+            cs[k], cs["avg_sec"], cs["attempts"] = int(cs.get(k, 0)) + 1, int(round(((cs.get("avg_sec", 0) * prev_n) + sec) / (prev_n + 1))), prev_n + 1
+            cstats[tag] = cs
+        ts = utc_now()
+        hist = [{
+            "id": f"ua-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}", "type": "attempt", "ts": ts,
+            "timed": timed, "target_sec": target_sec, **{k: scoring[k] for k in ("score", "accuracy_score", "pace_delta", "correct", "total", "avg_sec", "total_sec")},
+        }, *(uq.get("history") or [])][:40]
+        uq.update({
+            "concept_stats": cstats, "history": hist, "latest_score": scoring["score"], "latest_accuracy": scoring["accuracy_score"],
+            "latest_avg_sec": scoring["avg_sec"], "latest_pace_delta": scoring["pace_delta"], "updated_at": ts, "last_recalled_at": ts,
+            "stability_days": next_stability_days(uq, scoring["score"], strict=False),
+        })
+        p["unit_quizzes"][uid] = uq
+        if mid:
+            _apply_recall_in_place(p, item_id=mid, kind="unit_quiz")
+        return uq
+    prog, uq = update_progress(ctx.progress_path, mutate)
+    return {"scoring": scoring, "unit_quiz": uq, "progress": prog}
+
+
+def handle_unit_quiz_clear(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    uid, qid, reset_mem = _s(body, "unit_id"), _s(body, "question_id"), bool(body.get("reset_memory"))
+    if not uid:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "unit_id is required")
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        uq = dict(p["unit_quizzes"].get(uid) or {})
+        active, retired = list(uq.get("active_questions") or []), list(uq.get("retired_stems") or [])
+        retire = lambda q: retired.append(s) if (s := str(q.get("question") or "").strip()) and s not in retired else None
+        if qid:
+            uq.update({"active_questions": [q for q in active if q.get("id") != qid or (retire(q) and False)], "retired_stems": retired[-120:]})
+        else:
+            for q in active:
+                retire(q)
+            uq["active_questions"] = []
+            if reset_mem:
+                uq.update({"retired_stems": [], "concept_stats": {}, "history": []})
+                for k in ("latest_score", "latest_accuracy", "latest_avg_sec"):
+                    uq.pop(k, None)
+            else:
+                uq["retired_stems"] = retired[-120:]
+        p["unit_quizzes"][uid] = uq
+        return uq
+    prog, uq = update_progress(ctx.progress_path, mutate)
+    return {"unit_quiz": uq, "progress": prog}
+
+
+def handle_highlight_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    module_id = _s(body, "module_id", "general")
+    text = _s(body, "text")[:2000]
+    if not text:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "highlight text is required")
+    entry = {
+        "id": f"hl-{uuid.uuid4().hex[:10]}",
+        "module_id": module_id,
+        "unit_id": _s(body, "unit_id"),
+        "unit_title": _s(body, "unit_title"),
+        "unit_index": body.get("unit_index"),
+        "text": text,
+        "context": _s(body, "context")[:2000],
+        "prefix": _s(body, "prefix")[:80],
+        "suffix": _s(body, "suffix")[:80],
+        "color": _s(body, "color", "amber") or "amber",
+        "ts": utc_now(),
+    }
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        items = list(p["text_highlights"].get(module_id) or [])
+        items.append(entry)
+        p["text_highlights"][module_id] = items
+        return entry
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"highlight": saved, "progress": prog}
+
+
+def handle_highlight_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    module_id = _s(body, "module_id", "general")
+    hl_id = _s(body, "highlight_id")
+    if not hl_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "highlight_id is required")
+    def mutate(p: dict[str, Any]) -> None:
+        items = [h for h in (p["text_highlights"].get(module_id) or []) if h.get("id") != hl_id]
+        if items:
+            p["text_highlights"][module_id] = items
+        else:
+            p["text_highlights"].pop(module_id, None)
+    prog = update_progress(ctx.progress_path, mutate)[0]
+    return {"progress": prog}

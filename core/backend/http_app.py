@@ -1,0 +1,373 @@
+"""Universal HTTP router: serves PS5 Launcher (/), Shared Core (/core/*), and Subject Workspaces (/<slug>)."""
+
+from __future__ import annotations
+
+import gzip, json, mimetypes, urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+
+from core.backend import ai_flows, auth, notebooklm, progress
+from core.backend.config import (
+    LAUNCHER_DIR, WEB_DIR, ApiError, get_app_version, is_local_env, public_config_info, save_config,
+)
+from core.backend.gemini import clear_usage_log, delete_conversation, load_conversations, summarize_usage
+from core.backend.registry import SubjectContext, SubjectRegistry
+
+SubjectBodyHandler = Callable[[SubjectContext, dict[str, Any]], Any]
+
+SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
+    "/progress/recall": progress.handle_recall,
+    "/progress/unit-read": progress.handle_unit_read,
+    "/progress/skill-check": progress.handle_skill_check,
+    "/progress/note": progress.handle_note,
+    "/progress/draft-answer": progress.handle_draft_answer,
+    "/progress/assessment": progress.handle_assessment,
+    "/progress/chat-clear": lambda ctx, b: progress.handle_pop_key(ctx, "chats", "item_id", b),
+    "/import-feedback": progress.handle_import_feedback,
+    "/progress/flashcard-status": progress.handle_flashcard_status,
+    "/progress/flashcard-add": progress.handle_flashcard_add,
+    "/progress/highlight-add": progress.handle_highlight_add,
+    "/progress/highlight-delete": progress.handle_highlight_delete,
+    "/progress/link-add": progress.handle_link_add,
+    "/progress/link-remove": progress.handle_link_remove,
+    "/progress/notebooklm-link": progress.handle_notebooklm_link,
+    "/progress/unit-quiz/submit": progress.handle_unit_quiz_submit,
+    "/progress/unit-quiz/clear": progress.handle_unit_quiz_clear,
+    "/progress/quick-learn/clear": lambda ctx, b: progress.handle_pop_key(ctx, "quick_learns", "target_id", b),
+    "/progress/textbook/clear": lambda ctx, b: progress.handle_pop_key(ctx, "textbooks", "target_id", b),
+    "/gemini/chat": ai_flows.handle_chat,
+    "/gemini/grade": ai_flows.handle_grade,
+    "/gemini/generate-practice": ai_flows.handle_generate_practice,
+    "/gemini/grade-mcqs": ai_flows.handle_grade_mcqs,
+    "/gemini/generate-unit-mcqs": ai_flows.handle_generate_unit_mcqs,
+    "/gemini/quick-learn": ai_flows.handle_quick_learn,
+    "/gemini/textbook": ai_flows.handle_textbook,
+    "/gemini/video-note": ai_flows.handle_video_note,
+    "/gemini/study-note": ai_flows.handle_study_note,
+    "/gemini/mindmap": ai_flows.handle_mindmap,
+    "/gemini/ask": ai_flows.handle_ask_selection,
+    "/gemini/flashcard": ai_flows.handle_ai_flashcard,
+    "/gemini/grade-proof": ai_flows.handle_grade_proof,
+    "/gemini/explain": ai_flows.handle_explain,
+}
+
+
+class StudyHubHandler(BaseHTTPRequestHandler):
+    registry: SubjectRegistry = SubjectRegistry()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        print(f"[{self.log_date_time_string()}] {format % args}")
+
+    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        use_gzip = len(raw) > 4096 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        data = gzip.compress(raw, compresslevel=6) if use_gzip else raw
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_file(self, path: Path, cache_control: str = "no-cache") -> None:
+        if not path.exists() or not path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+            return
+        mime, _ = mimetypes.guess_type(str(path))
+        if path.suffix == ".js":
+            mime = "application/javascript; charset=utf-8"
+        elif path.suffix == ".css":
+            mime = "text/css; charset=utf-8"
+        elif path.suffix == ".html":
+            mime = "text/html; charset=utf-8"
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_range_file(self, path: Path, cache_control: str = "public, max-age=86400") -> None:
+        if not path.exists() or not path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+            return
+        size = path.stat().st_size
+        mime, _ = mimetypes.guess_type(str(path))
+        rng = self.headers.get("Range") or ""
+        if rng.startswith("bytes="):
+            spec = rng.removeprefix("bytes=").split(",")[0].strip()
+            s_part, _, e_part = spec.partition("-")
+            start = int(s_part) if s_part.isdigit() else 0
+            end = int(e_part) if e_part.isdigit() else min(size - 1, start + 1_048_575)
+            end = min(size - 1, max(start, end))
+            length = max(0, end - start + 1)
+            with path.open("rb") as fh:
+                fh.seek(start)
+                chunk = fh.read(length)
+            self.send_response(HTTPStatus.PARTIAL_CONTENT)
+            self.send_header("Content-Type", mime or "application/octet-stream")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(len(chunk)))
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            self.wfile.write(chunk)
+            return
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime or "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_safe_file(self, base_dir: Path, rel: str, cache_control: str = "no-cache", allow_range: bool = False) -> None:
+        rel_clean = urllib.parse.unquote(rel).lstrip("/")
+        candidate = (base_dir / rel_clean).resolve()
+        if not candidate.is_relative_to(base_dir.resolve()):
+            self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
+            return
+        if allow_range:
+            self._send_range_file(candidate, cache_control=cache_control)
+        else:
+            self._send_file(candidate, cache_control=cache_control)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "invalid json body") from exc
+        if not isinstance(data, dict):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "expected json object")
+        return data
+
+    def _run_api(self, fn: Callable[[], Any]) -> None:
+        try:
+            self._send_json(fn())
+        except ApiError as exc:
+            self._send_json(exc.to_payload(), status=exc.status)
+        except Exception as exc:
+            self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _infer_slug_from_referer(self) -> str | None:
+        ref = self.headers.get("Referer") or ""
+        if not ref:
+            return None
+        parts = urllib.parse.urlparse(ref).path.strip("/").split("/")
+        if parts and self.registry.get(parts[0]):
+            return parts[0]
+        return None
+
+    def _parse_subject_api(self, path: str) -> tuple[SubjectContext, str] | None:
+        # Matches /api/<slug>/<rest>
+        parts = path.strip("/").split("/", 2)
+        if len(parts) < 3 or parts[0] != "api":
+            return None
+        ctx = self.registry.get(parts[1])
+        if not ctx:
+            return None
+        return ctx, "/" + parts[2]
+
+    def _send_attachment(self, filename: str, data: bytes, mime: str) -> None:
+        safe_name = filename.replace('"', "").replace("\n", "").replace("\r", "")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_notebooklm_pack(self, ctx: SubjectContext, qs: dict[str, list[str]]) -> None:
+        scope = (qs.get("scope", ["module"])[0] or "module").lower()
+        fmt = (qs.get("format", ["download"])[0] or "download").lower()
+        target_id = qs.get("target_id", [""])[0]
+        module_id = qs.get("module_id", [""])[0]
+        unit_id = qs.get("unit_id", [""])[0]
+        video_title = qs.get("video_title", [""])[0]
+        video_idx = int(qs.get("video_idx", ["0"])[0] or 0)
+
+        try:
+            if scope == "course":
+                fname, zbytes, stats = notebooklm.build_course_zip(ctx)
+                if fmt == "json":
+                    return self._send_json({"scope": "course", "filename": fname, "stats": stats, "is_zip": True})
+                return self._send_attachment(fname, zbytes, "application/zip")
+            if scope == "unit":
+                fname, md, stats = notebooklm.build_unit_markdown(ctx, module_id, target_id or unit_id)
+            elif scope == "video":
+                fname, md, stats = notebooklm.build_video_markdown(ctx, module_id, unit_id or target_id, video_title=video_title, video_idx=video_idx)
+            else:
+                fname, md, stats = notebooklm.build_module_markdown(ctx, target_id or module_id)
+
+            if fmt == "json":
+                return self._send_json({"scope": scope, "filename": fname, "markdown": md, "stats": stats, "is_zip": False})
+            return self._send_attachment(fname, md.encode("utf-8"), "text/markdown; charset=utf-8")
+        except ApiError as exc:
+            self._send_json(exc.to_payload(), status=exc.status)
+        except Exception as exc:
+            self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _require_auth(self, path: str, *, is_get: bool = True) -> bool:
+        """Enforce Google Sign-In session when auth is enabled. Returns True if request is allowed."""
+        if not auth.is_auth_enabled():
+            return True
+        if auth.get_authenticated_user(self.headers) is not None:
+            return True
+        if not is_get or path.startswith("/api/"):
+            self._send_json({"error": "authentication required", "login_url": "/auth/login"}, status=HTTPStatus.UNAUTHORIZED)
+            return False
+        next_q = urllib.parse.quote(self.path or "/", safe="/#?=&")
+        body = auth.render_auth_page(
+            title="sign in to study hub",
+            message="this private workspace is locked to its owner's google account.",
+            cta_href=f"/auth/login?next={next_q}",
+            cta_label="sign in with google",
+        )
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path, qs = parsed.path, urllib.parse.parse_qs(parsed.query)
+
+        # Public health check (minimal payload when auth is active) & OAuth routes
+        if path == "/api/health":
+            if auth.is_auth_enabled() and auth.get_authenticated_user(self.headers) is None:
+                return self._send_json({"ok": True})
+            return self._run_api(lambda: {
+                "ok": True,
+                "version": get_app_version(),
+                "env": "local" if is_local_env() else "cloud",
+                "subjects": [c.slug for c in self.registry.list_contexts()],
+            })
+        if auth.handle_auth_get(self, path, qs):
+            return
+        if not self._require_auth(path, is_get=True):
+            return
+
+        # Global APIs
+        if path == "/api/subjects":
+            return self._run_api(lambda: {"subjects": self.registry.list_summaries()})
+        if path == "/api/config":
+            def _cfg_payload() -> dict[str, Any]:
+                info = public_config_info(
+                    fetch_models=qs.get("fetch_models", ["0"])[0] == "1",
+                    refresh_models=qs.get("refresh_models", ["0"])[0] == "1",
+                )
+                info["auth_enabled"] = auth.is_auth_enabled()
+                if user := auth.get_authenticated_user(self.headers):
+                    info["auth_user"] = user
+                return info
+            return self._run_api(_cfg_payload)
+        if path == "/api/usage":
+            return self._run_api(summarize_usage)
+        if path == "/api/conversations":
+            return self._run_api(lambda: {"conversations": load_conversations()})
+
+        # Subject-scoped GET APIs: /api/<slug>/{subject, curriculum, progress}
+        if sub_api := self._parse_subject_api(path):
+            ctx, rest = sub_api
+            if rest == "/subject":
+                return self._run_api(lambda: ctx.manifest)
+            if rest == "/curriculum":
+                return self._run_api(lambda: ctx.curriculum)
+            if rest == "/progress":
+                return self._run_api(lambda: progress.load_progress(ctx.progress_path))
+            if rest == "/notebooklm-pack":
+                return self._handle_notebooklm_pack(ctx, qs)
+            return self._send_json({"error": f"unknown api endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)
+
+        if path.startswith("/api/"):
+            return self._send_json({"error": f"unknown api endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)
+
+        # PS5 Launcher at / and /launcher/*
+        if path in ("/", "/index.html"):
+            return self._send_file(LAUNCHER_DIR / "index.html")
+        if path.startswith("/launcher/"):
+            return self._send_safe_file(LAUNCHER_DIR, path.removeprefix("/launcher/"))
+
+        # Shared core web assets at /core/*
+        if path.startswith("/core/"):
+            return self._send_safe_file(WEB_DIR, path.removeprefix("/core/"))
+
+        # Compatibility fallback for legacy /images/<file> references in scraped HTML
+        if path.startswith("/images/"):
+            slug = self._infer_slug_from_referer()
+            ctx = self.registry.get(slug) if slug else self.registry.get("dp-750")
+            if ctx:
+                return self._send_safe_file(ctx.images_dir, path.removeprefix("/images/"), cache_control="public, max-age=86400")
+            return self.send_error(HTTPStatus.NOT_FOUND, "Image not found")
+
+        # Subject routes: /<slug>, /<slug>/, /<slug>/images/*, /<slug>/media/*
+        parts = path.strip("/").split("/")
+        if parts and (ctx := self.registry.get(parts[0])):
+            if len(parts) >= 3 and parts[1] == "images":
+                return self._send_safe_file(ctx.images_dir, "/".join(parts[2:]), cache_control="public, max-age=86400")
+            if len(parts) >= 3 and parts[1] == "media":
+                return self._send_safe_file(ctx.media_dir, "/".join(parts[2:]), cache_control="public, max-age=86400", allow_range=True)
+            # Serve the shared universal workspace shell for /<slug>
+            return self._send_file(WEB_DIR / "index.html")
+
+        self.send_error(HTTPStatus.NOT_FOUND, "Workspace or resource not found")
+
+    def do_PUT(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if not self._require_auth(path, is_get=False):
+            return
+        if path == "/api/config":
+            return self._run_api(lambda: (save_config(self._read_json_body()), public_config_info())[1])
+        if sub_api := self._parse_subject_api(path):
+            ctx, rest = sub_api
+            if rest == "/progress":
+                return self._run_api(lambda: progress.handle_put_progress(ctx, self._read_json_body()))
+        self._send_json({"error": f"unknown endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)
+
+    def do_POST(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if not self._require_auth(path, is_get=False):
+            return
+        if path == "/api/subjects/create":
+            return self._run_api(lambda: {"subject": self.registry.create(self._read_json_body()), "subjects": self.registry.list_summaries()})
+        if path == "/api/usage/clear":
+            return self._run_api(lambda: (clear_usage_log(), summarize_usage())[1])
+        if path == "/api/conversations/delete":
+            return self._run_api(lambda: {"conversations": delete_conversation(str(self._read_json_body().get("id") or ""))})
+        if path == "/api/gemini/test":
+            return self._run_api(lambda: ai_flows.handle_test(self._read_json_body()))
+        if sub_api := self._parse_subject_api(path):
+            ctx, rest = sub_api
+            if handler := SUBJECT_POST_ROUTES.get(rest):
+                return self._run_api(lambda: handler(ctx, self._read_json_body()))
+        self._send_json({"error": f"unknown endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)
+
+
+def run_server(host: str = "127.0.0.1", port: int = 8750, rebuild: bool = False) -> None:
+    registry = SubjectRegistry()
+    registry.load_all(rebuild=rebuild)
+    StudyHubHandler.registry = registry
+    server = ThreadingHTTPServer((host, port), StudyHubHandler)
+    slugs = ", ".join(f"/{c.slug}" for c in registry.list_contexts()) or "(none)"
+    auth_mode = f"ENABLED ({len(auth.allowed_emails())} allowed account(s))" if auth.is_auth_enabled() else "OFF (local mode)"
+    print(f"Universal Study Hub running at http://{host}:{port}")
+    print(f"PS5 Launcher: http://{host}:{port}/  |  Workspaces: {slugs}  |  Google Auth: {auth_mode}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down.")
+        server.server_close()

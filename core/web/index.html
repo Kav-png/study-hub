@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="macos">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#141416" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="study hub" />
+  <title>study hub</title>
+  <link rel="stylesheet" href="/core/vendor/katex/katex.min.css" />
+  <link rel="stylesheet" href="/core/styles.css" />
+  <script defer src="/core/vendor/katex/katex.min.js"></script>
+  <script defer src="/core/vendor/katex/auto-render.min.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="workspace navigation">
+      <div class="sidebar-header">
+        <button id="homeBtn" class="workspace-brand" type="button" title="go to dashboard">
+          <span id="workspaceBrandIcon" class="brand-icon" data-icon="book-marked" data-size="15"></span>
+          <span id="workspaceBrandTitle" class="brand-title">study hub</span>
+        </button>
+        <a href="/" class="icon-btn" title="all workspaces (ps5 launcher)" aria-label="all workspaces" data-icon="layout-dashboard" data-size="14"></a>
+        <button id="collapseSidebarBtn" class="icon-btn" type="button" title="collapse sidebar" aria-label="collapse sidebar" data-icon="panel-left-close" data-size="15"></button>
+      </div>
+
+      <div class="sidebar-quick-actions">
+        <button id="openSearchBtn" class="sidebar-search-btn" type="button">
+          <span class="inline-icon-row"><span data-icon="search" data-size="13"></span><span>search</span></span>
+          <kbd>cmd+k</kbd>
+        </button>
+        <div id="sidebarReadinessMini" class="sidebar-readiness-mini" title="weighted readiness">
+          <div class="mini-label"><span>readiness</span><strong id="miniReadinessScore">—/100</strong></div>
+          <div class="mini-bar"><div id="miniReadinessFill" class="mini-bar-fill" style="width:0%"></div></div>
+        </div>
+      </div>
+
+      <nav id="sidebarNav" class="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <button id="openSettingsBtnSidebar" class="sidebar-footer-btn" type="button" title="configure gemini api key and model">
+          <span id="sidebarApiDot" class="status-dot dot-amber"></span>
+          <span data-icon="settings" data-size="14"></span>
+          <span id="sidebarApiLabel">gemini api</span>
+        </button>
+        <button id="topbarSfxBtn" class="sidebar-footer-btn" type="button" title="toggle completion sound effects">
+          <span id="topbarSfxIcon" data-icon="volume-2" data-size="14"></span>
+          <span id="topbarSfxLabel">sfx</span>
+        </button>
+        <div class="sidebar-meta-row">
+          <span id="workspaceLocalBadge" class="sidebar-local-badge hidden">local</span>
+          <span id="workspaceVersionTag" class="sidebar-version-tag">v1.0.0</span>
+        </div>
+      </div>
+    </aside>
+    <div id="sidebarResizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="resize sidebar" title="drag to resize sidebar"></div>
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="expandSidebarBtn" class="icon-btn hidden" type="button" title="show sidebar" aria-label="show sidebar" data-icon="panel-left-open" data-size="15"></button>
+          <div id="breadcrumbs" class="breadcrumbs"></div>
+        </div>
+        <div class="topbar-right">
+          <button id="exportProgressBtn" class="topbar-btn" type="button" title="export progress json">
+            <span data-icon="download" data-size="14"></span><span>export</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="contentLayout" class="content-layout">
+        <main id="pageContainer" class="page-container">
+          <div class="loading-state">loading workspace…</div>
+        </main>
+        <aside id="tocRail" class="toc-rail hidden" aria-label="on this page"></aside>
+      </div>
+    </div>
+  </div>
+
+  <div id="searchModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="quick search">
+    <div class="modal-card search-modal-card">
+      <div class="search-input-row">
+        <span class="search-icon" data-icon="search" data-size="15"></span>
+        <input id="searchInput" type="text" placeholder="search modules, units, skills, or concepts…" autocomplete="off" />
+        <kbd>esc</kbd>
+      </div>
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+
+  <div id="sheetModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="dialog">
+    <div id="sheetModalCard" class="modal-card">
+      <div class="modal-header">
+        <h3 class="inline-icon-row"><span id="sheetModalIcon"></span><span id="sheetModalTitle"></span></h3>
+        <button type="button" class="icon-btn" data-close-modal="sheetModal" aria-label="close" data-icon="x" data-size="15"></button>
+      </div>
+      <div id="sheetModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="lightboxModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="image preview">
+    <div class="lightbox-inner">
+      <button type="button" class="lightbox-close" data-close-modal="lightboxModal" aria-label="close" data-icon="x" data-size="15"></button>
+      <img id="lightboxImg" src="" alt="" />
+      <p id="lightboxCaption" class="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <div id="selectionBar" class="selection-bar hidden" role="toolbar" aria-label="selection actions">
+    <button id="selectionExplainBtn" class="selection-bar-btn primary" type="button"><span data-icon="sparkles" data-size="13"></span><span>explain simply</span></button>
+    <span class="selection-bar-sep"></span>
+    <button id="selectionHighlightBtn" class="selection-bar-btn" type="button" title="highlight text & save with context"><span data-icon="bookmark" data-size="13"></span><span>highlight</span></button>
+    <span class="selection-bar-sep"></span>
+    <button id="selectionAskBtn" class="selection-bar-btn" type="button" title="ask a question with follow-ups (saved in api & usage)"><span data-icon="bot" data-size="13"></span><span>ask</span></button>
+    <span class="selection-bar-sep"></span>
+    <button id="selectionSpeakBtn" class="selection-bar-btn" type="button" title="read selection aloud (free browser speech, no ai credits)"><span data-icon="volume-2" data-size="13"></span><span>speak</span></button>
+    <span class="selection-bar-sep" data-fc-sep></span>
+    <button id="selectionAiFcBtn" class="selection-bar-btn" type="button" title="convert selection into a flashcard with Gemini (editable before saving)"><span data-icon="sparkles" data-size="13"></span><span>ai flashcard</span></button>
+  </div>
+
+  <div id="ttsDock" class="tts-dock hidden" role="region" aria-label="read aloud player"></div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/core/js/main.js"></script>
+</body>
+</html>

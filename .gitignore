@@ -1,0 +1,11 @@
+# Local secrets & personal runtime state (persisted on GCS in Cloud Run, never pushed to GitHub)
+core/data/config.json
+core/data/usage.json
+core/data/conversations.json
+subjects/*/data/progress.json
+
+# Caches & OS noise
+__pycache__/
+*.pyc
+*.tmp
+.DS_Store

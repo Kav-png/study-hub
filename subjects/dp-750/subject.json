@@ -1,0 +1,36 @@
+{
+  "slug": "dp-750",
+  "short_name": "dp-750",
+  "title": "dp-750 study hub",
+  "readiness_title": "dp-750 exam readiness",
+  "subtitle": "implementing data engineering solutions using azure databricks",
+  "category": "certification",
+  "badge": "microsoft learn",
+  "icon": "database",
+  "accent": "#0a84ff",
+  "hero_gradient": "radial-gradient(circle at 72% 24%, rgba(10, 132, 255, 0.34), rgba(100, 210, 255, 0.12) 38%, rgba(20, 20, 24, 0.96) 76%)",
+  "order": 1,
+  "pace_target_sec": 90,
+  "example_label": "in azure databricks",
+  "images_dir": "../../../dp750-scraper/output/images",
+  "ai_persona": {
+    "role": "Microsoft Certified Azure Databricks Data Engineer (DP-750) exam coach",
+    "focus": "Azure Databricks, Unity Catalog, Delta Lake, Lakeflow, Spark, and CI/CD Asset Bundles",
+    "distractor_hint": "subtle Databricks/Unity Catalog/Delta Lake/Lakeflow distinctions",
+    "example_field_hint": "concise concrete Azure Databricks scenario or tiny SQL/PySpark example connecting the analogy back to DP-750"
+  },
+  "concept_hubs": [
+    { "id": "concept-unity-catalog", "label": "unity catalog", "keywords": ["unity catalog", "metastore", "catalog", "schema", "volume", "foreign catalog"] },
+    { "id": "concept-delta-lake", "label": "delta lake", "keywords": ["delta lake", "delta table", "liquid clustering", "z-order", "deletion vector", "vacuum", "optimize", "scd", "temporal"] },
+    { "id": "concept-lakeflow", "label": "lakeflow & pipelines", "keywords": ["lakeflow", "declarative pipeline", "auto loader", "streaming", "event hub", "cdc", "pipeline"] },
+    { "id": "concept-compute-spark", "label": "compute & spark", "keywords": ["compute", "cluster", "serverless", "photon", "spark", "warehouse", "autoscaling", "runtime"] },
+    { "id": "concept-security-gov", "label": "security & governance", "keywords": ["secure", "govern", "abac", "row filter", "column mask", "key vault", "service principal", "managed identit", "lineage", "audit", "delta sharing", "purview"] },
+    { "id": "concept-data-quality", "label": "data quality & schema", "keywords": ["data quality", "expectation", "schema drift", "schema enforcement", "validation", "cleanse", "null", "duplicate"] },
+    { "id": "concept-cicd-dab", "label": "ci/cd & asset bundles", "keywords": ["git", "branch", "asset bundle", "bundle", "cli", "rest api", "testing", "lifecycle"] },
+    { "id": "concept-monitoring", "label": "monitoring & tuning", "keywords": ["monitor", "troubleshoot", "spark ui", "skew", "spill", "shuffle", "log analytics", "azure monitor", "alert"] }
+  ],
+  "links": [
+    { "label": "study guide", "url": "https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/dp-750" },
+    { "label": "course dp-750t00", "url": "https://learn.microsoft.com/en-us/training/courses/dp-750t00" }
+  ]
+}

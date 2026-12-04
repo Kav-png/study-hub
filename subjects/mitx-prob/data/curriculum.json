@@ -1,0 +1,155 @@
+{
+  "meta": {
+    "title": "mitx probability",
+    "subtitle": "mitx 6.431x — probability models, conditioning, bayes' rule, random variables, limit theorems, bernoulli/poisson processes & markov chains",
+    "generated_at": "2026-12-02T14:12:33Z",
+    "total_domains": 1,
+    "total_objectives": 1,
+    "total_skills": 3,
+    "total_modules": 1,
+    "total_units": 2
+  },
+  "skills_measured": {
+    "audience_html": "<p>mitx 6.431x — probability models, conditioning, bayes' rule, random variables, limit theorems, bernoulli/poisson processes & markov chains. edit <code>subjects/mitx-prob/data/curriculum.json</code> or add a custom <code>build_content.py</code> in that folder to populate domains, objectives, modules, units, and flashcards.</p>"
+  },
+  "domains": [
+    {
+      "id": "mitx-prob-dom-1",
+      "code": "d1",
+      "title": "core foundations",
+      "weight_label": "100%",
+      "weight": 100,
+      "weight_min": 100,
+      "weight_max": 100,
+      "icon": "compass",
+      "objective_ids": [
+        "mitx-prob-obj-1"
+      ],
+      "module_ids": [
+        "mitx-prob-mod-01"
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "mitx-prob-obj-1",
+      "index": 1,
+      "domain_id": "mitx-prob-dom-1",
+      "domain_title": "core foundations",
+      "domain_weight": 100,
+      "domain_weight_label": "100%",
+      "title": "master core 6.431x prob concepts",
+      "skills": [
+        "understand fundamental architecture and mental models for 6.431x prob",
+        "apply best practices and avoid common pitfalls in 6.431x prob",
+        "use active recall flashcards, adaptive quizzes, and quick learn sheets"
+      ],
+      "linked_modules": [
+        {
+          "id": "mitx-prob-mod-01",
+          "index": 1,
+          "title": "getting started with 6.431x prob",
+          "icon": "compass"
+        }
+      ],
+      "quiz_questions": [],
+      "gemini_prompt": "Quiz me interactively on mitx probability (mitx 6.431x — probability models, conditioning, bayes' rule, random variables, limit theorems, bernoulli/poisson processes & markov chains) and grade me out of 100 with JSON feedback.",
+      "study_questions": [
+        "what are the three most important mental models in 6.431x prob?"
+      ],
+      "flashcards": [
+        {
+          "id": "mitx-prob-fc-1",
+          "front": "how is 6.431x prob wired into the universal study hub?",
+          "back": "all shared ui primitives and apis live in core/, while subjects/mitx-prob/ holds only subject.json and data/.",
+          "tag": "workspace architecture",
+          "unit_index": 1,
+          "match_type": "heading",
+          "match_key": "how this workspace works"
+        }
+      ]
+    }
+  ],
+  "learning_paths": [
+    {
+      "id": "mitx-prob-lp-1",
+      "index": 1,
+      "code": "lp1",
+      "domain_id": "mitx-prob-dom-1",
+      "title": "6.431x prob fundamentals",
+      "url": "",
+      "module_ids": [
+        "mitx-prob-mod-01"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "mitx-prob-mod-01",
+      "slug": "getting-started-mitx-prob",
+      "index": 1,
+      "title": "getting started with 6.431x prob",
+      "icon": "compass",
+      "domain_id": "mitx-prob-dom-1",
+      "learning_path_title": "6.431x prob fundamentals",
+      "learning_path_url": "",
+      "linked_objective_ids": [
+        "mitx-prob-obj-1"
+      ],
+      "unit_count": 2,
+      "image_count": 0,
+      "url": "",
+      "gemini_prompt": "Test my understanding of mitx probability and grade me out of 100.",
+      "units": [
+        {
+          "id": "mitx-prob-mod-01-u01",
+          "index": 1,
+          "title": "overview & setup",
+          "is_quiz": false,
+          "is_exercise": false,
+          "url": "",
+          "headings": [
+            {
+              "title": "how this workspace works"
+            },
+            {
+              "title": "study workflow"
+            }
+          ],
+          "search_text": "welcome to mitx probability. mitx 6.431x — probability models, conditioning, bayes' rule, random variables, limit theorems, bernoulli/poisson processes & markov chains. every feature from core works automatically here: guided read aloud, inline flashcards, adaptive unit quizzes, spaced repetition decay, obsidian knowledge graph, and gemini coaching.",
+          "html": "<p>welcome to <strong>mitx probability</strong> — mitx 6.431x — probability models, conditioning, bayes' rule, random variables, limit theorems, bernoulli/poisson processes & markov chains.</p><h3>how this workspace works</h3><p>this workspace lives in <code>subjects/mitx-prob/</code> and inherits every reusable component from <code>core/</code>. updates to the shared components, read-aloud player, 3d outline rail, knowledge graph, or gemini coaching automatically apply here.</p><div class=\"notion-callout callout-info\"><span class=\"callout-icon\" data-icon=\"info\"></span><div class=\"callout-body\"><div class=\"callout-title\">ready to customize</div><p>populate <code>subjects/mitx-prob/data/curriculum.json</code> with your own domains, modules, and units, or add a <code>build_content.py</code> script to compile markdown notes directly.</p></div></div><h3>study workflow</h3><ul><li>highlight any sentence to <strong>explain simply</strong>, <strong>speak</strong> aloud, or <strong>make flashcard</strong>.</li><li>click <strong>read aloud</strong> to step through each paragraph with live boxed focus.</li><li>mark units read to earn completion chimes, confetti, and spaced-repetition tracking.</li></ul>"
+        },
+        {
+          "id": "mitx-prob-mod-01-u02",
+          "index": 2,
+          "title": "key concepts & next steps",
+          "is_quiz": false,
+          "is_exercise": false,
+          "url": "",
+          "headings": [
+            {
+              "title": "adding custom content"
+            }
+          ],
+          "search_text": "adding custom content to mitx probability. add modules, objectives, concept hubs, and local images inside subjects/mitx-prob/.",
+          "html": "<h3>adding custom content</h3><p>edit <code>subjects/mitx-prob/subject.json</code> to tune the accent color, icon, ai coach persona, exam pace target, and knowledge graph concept hubs.</p><p>then open the <strong>practice & mastery studio</strong> below to generate custom mcqs and flashcards with gemini, or test the <strong>unit quiz</strong> right underneath this unit.</p>"
+        }
+      ],
+      "quiz_questions": [],
+      "study_questions": [
+        "explain the core goal and architecture of 6.431x prob."
+      ],
+      "flashcards": [
+        {
+          "id": "mitx-prob-mfc-1",
+          "front": "where do shared components live across all workspaces?",
+          "back": "in core/web/js/components and core/backend/ — edit once and every subject workspace updates immediately.",
+          "tag": "architecture",
+          "unit_index": 1,
+          "match_type": "heading",
+          "match_key": "how this workspace works"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,469 @@
+"""Universal curriculum lookup helpers, text utilities, and subject-parameterized Gemini prompt builders."""
+
+from __future__ import annotations
+
+import re
+from http import HTTPStatus
+from typing import Any
+
+from core.backend.config import ApiError
+
+_STOP_WORDS = {
+    "which", "what", "when", "where", "should", "would", "could", "using", "following",
+    "about", "their", "there", "these", "those", "needs", "wants", "company",
+    "organization", "engineer", "table", "data", "system", "solution",
+}
+
+
+def clean_str_list(values: Any) -> list[str]:
+    return [s for x in (values or []) if (s := str(x).strip())]
+
+
+def strip_html_tags(raw_html: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_html or "")).strip()
+
+
+def _stem_tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9_]+", (text or "").lower()) if len(w) > 3 and w not in _STOP_WORDS}
+
+
+def _is_near_duplicate(stem: str, existing_stems: list[str], threshold: float = 0.62) -> bool:
+    norm = re.sub(r"\s+", " ", (stem or "").strip().lower())
+    if not norm:
+        return True
+    toks = _stem_tokens(norm)
+    for prev in existing_stems:
+        prev_norm = re.sub(r"\s+", " ", (prev or "").strip().lower())
+        if norm == prev_norm:
+            return True
+        if toks and (p_toks := _stem_tokens(prev_norm)) and (len(toks & p_toks) / len(toks | p_toks)) >= threshold:
+            return True
+    return False
+
+
+def _persona(subject: dict[str, Any] | None) -> dict[str, str]:
+    sub = subject or {}
+    p = sub.get("ai_persona") or {}
+    short = str(sub.get("short_name") or sub.get("title") or "study topic")
+    return {
+        "short": short,
+        "role": str(p.get("role") or f"expert {short} instructor and exam coach"),
+        "focus": str(p.get("focus") or sub.get("subtitle") or "core concepts, practical trade-offs, and applied problem-solving"),
+        "distractor_hint": str(p.get("distractor_hint") or f"subtle {short} concept and architecture distinctions"),
+        "example_hint": str(p.get("example_field_hint") or f"concrete practical example connecting the analogy back to {short}"),
+    }
+
+
+def find_item(curriculum: dict[str, Any], item_id: str) -> tuple[str, dict[str, Any]] | None:
+    for kind, key in (("objective", "objectives"), ("module", "modules")):
+        for entry in curriculum.get(key, []):
+            if entry["id"] == item_id:
+                return kind, entry
+    return None
+
+
+def require_item(curriculum: dict[str, Any], item_id: str) -> tuple[str, dict[str, Any]]:
+    if found := find_item(curriculum, item_id):
+        return found
+    raise ApiError(HTTPStatus.NOT_FOUND, f"unknown item_id: {item_id}")
+
+
+def require_unit(curriculum: dict[str, Any], module_id: str, unit_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    for mod in curriculum.get("modules", []):
+        if not module_id or mod["id"] == module_id:
+            for u in mod.get("units", []):
+                if u["id"] == unit_id:
+                    return mod, u
+    raise ApiError(HTTPStatus.NOT_FOUND, f"unknown unit: {unit_id}")
+
+
+def module_linked_skills(curriculum: dict[str, Any], mod: dict[str, Any]) -> list[str]:
+    objs = {o["id"]: o for o in curriculum.get("objectives", [])}
+    return [s for oid in mod.get("linked_objective_ids", []) for s in objs.get(oid, {}).get("skills", [])]
+
+
+def gather_item_context(
+    curriculum: dict[str, Any], kind: str, item: dict[str, Any], *, include_quiz: bool = False, excerpt_len: int = 360
+) -> tuple[list[str], str]:
+    if kind == "objective":
+        mods = {m["id"]: m for m in curriculum.get("modules", [])}
+        excerpts = [
+            f"- {u['title']}: {u['search_text'][:excerpt_len]}"
+            for lm in item.get("linked_modules", [])[:2] if (mod := mods.get(lm["id"]))
+            for u in mod.get("units", []) if u.get("search_text") and (include_quiz or not u.get("is_quiz"))
+        ]
+        return list(item.get("skills") or []), "\n".join(excerpts[:10])
+    skills = module_linked_skills(curriculum, item) or [u["title"] for u in item.get("units", []) if not u.get("is_quiz")]
+    excerpts = [f"- {u['title']}: {u.get('search_text', '')[:excerpt_len]}" for u in item.get("units", []) if u.get("search_text") and (include_quiz or not u.get("is_quiz"))]
+    return skills, "\n".join(excerpts[:12])
+
+
+def _bullets(items: list[str]) -> str:
+    return "\n".join(f"- {s}" for s in items)
+
+
+def _sec(title: str, items: list[str]) -> str:
+    return f"{title}:\n{_bullets(items)}\n\n" if items else ""
+
+
+def build_tutor_prompt(curriculum: dict[str, Any], kind: str, item: dict[str, Any], subject: dict[str, Any] | None = None) -> str:
+    p = _persona(subject)
+    if kind == "objective":
+        skills, ctx = gather_item_context(curriculum, kind, item, include_quiz=True, excerpt_len=350)
+        mods = ", ".join(m["title"] for m in item.get("linked_modules", []))
+        return (
+            f"You are an {p['role']} conducting an interactive oral/written mastery check.\n\n"
+            f"Objective: {item['title']}\nDomain: {item.get('domain_title', '')} ({item.get('domain_weight_label', '')})\nLinked Modules: {mods}\n\n"
+            f"{_sec('Target Skills to verify', skills)}Reference Study Material Excerpts:\n{ctx}\n\n"
+            "Coaching Rules:\n"
+            f"1. Ask ONE concise, realistic {p['short']} question at a time focusing on {p['focus']}.\n"
+            "2. After each learner answer, give brief, honest, encouraging feedback highlighting what was right and correcting subtle gaps, then ask the next question covering a different skill.\n"
+            "3. Keep responses scannable with short paragraphs and bullet points.\n"
+            "4. Never reveal the final /100 score until the learner clicks Grade or explicitly asks to be graded."
+        )
+    dom = next((d for d in curriculum.get("domains", []) if d["id"] == item.get("domain_id")), None)
+    dom_label = f"{dom['title']} ({dom['weight_label']})" if dom else item.get("learning_path_title", "")
+    skills, (_, excerpts) = module_linked_skills(curriculum, item), gather_item_context(curriculum, kind, item, include_quiz=True, excerpt_len=320)
+    return (
+        f"You are an {p['role']} testing the learner after they finished studying a module.\n\n"
+        f"Module: {item['title']}\nDomain: {dom_label}\n\n{_sec('Linked Skills', skills)}Module Unit Excerpts:\n{excerpts[:3500]}\n\nCoaching Rules:\n"
+        f"1. Ask ONE targeted {p['short']} question at a time grounded in the module content above.\n"
+        "2. After the learner answers, give concise feedback (what was accurate + any missing nuance) and ask the next question.\n"
+        f"3. Probe practical decisions ({p['focus']}) rather than trivia."
+    )
+
+
+def build_grader_prompt(curriculum: dict[str, Any], kind: str, item: dict[str, Any], subject: dict[str, Any] | None = None) -> str:
+    p = _persona(subject)
+    skills, _ = gather_item_context(curriculum, kind, item)
+    return (
+        f"You are a strict, fair {p['role']} grader.\n"
+        f"Evaluate the learner's mastery of '{item['title']}' based ONLY on the evidence in their conversation and/or written answers.\n\n"
+        f"Target Skills / Topics:\n{_bullets(skills)}\n\nScoring rubric (0 to 100):\n"
+        "- 90-100: Mastery-ready; accurate mechanics, architecture, and edge cases across tested skills.\n"
+        "- 75-89: Solid understanding with minor gaps or missed details.\n"
+        "- 55-74: Partial understanding; needs targeted review on key concepts.\n- 0-54: Significant gaps or minimal evidence provided.\n\n"
+        'Return VALID JSON matching this exact schema:\n{"score": <integer 0..100>, "summary": "<2-3 sentence honest evaluation>", '
+        '"strengths": ["<concrete strength>"], "gaps": ["<specific gap or misconception>"], "next_steps": ["<actionable study recommendation>"], '
+        '"skill_breakdown": [{"skill": "<skill name>", "status": "mastered" | "partial" | "needs_work"}]}'
+    )
+
+
+def build_practice_prompts(mode: str, item: dict[str, Any], skills: list[str], context_text: str, count: int, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    if mode == "flashcards":
+        return (
+            f"You are an {p['role']}.\nGenerate {count} concise, high-yield study flashcards grounded in the provided study material.\n"
+            f"Cover key syntax, rules, trade-offs ({p['focus']}), and common misconceptions.\n"
+            'Return VALID JSON matching this schema:\n{"flashcards": [{"front": "<short question or term>", "back": "<crisp 1-3 sentence answer>", "tag": "<subtopic>"}]}',
+            f"Topic: {item['title']}\n\nSkills:\n{_bullets(skills)}\n\nStudy Material:\n{context_text}\n\nGenerate {count} distinct flashcards.",
+        )
+    return (
+        f"You are an {p['role']} item writer.\nCreate {count} realistic {p['short']} multiple-choice questions with exactly 4 options each.\n"
+        f"Make distractors plausible (testing {p['distractor_hint']}).\n"
+        'Return VALID JSON matching this exact schema:\n{"questions": [{"question": "<scenario or conceptual stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "explanation": "<why the correct answer wins and why key distractors are wrong>", "skill": "<short skill tag>"}]}',
+        f"Topic: {item['title']}\n\nTarget Skills:\n{_bullets(skills)}\n\nReference Material:\n{context_text}\n\nGenerate {count} varied multiple-choice questions.",
+    )
+
+
+def build_mcq_grader_prompt(subject: dict[str, Any] | None = None) -> str:
+    p = _persona(subject)
+    return (
+        f"You are an {p['role']} grader.\nFor each multiple-choice question below, determine the single exact correct_index (0-based), "
+        "compare it against the learner's selected_index, and write a concise 1-2 sentence explanation.\nThen compute an overall summary, strengths, gaps, and next_steps.\n"
+        'Return VALID JSON matching this schema:\n{"results": [{"q_index": 0, "correct_index": 1, "explanation": "..."}], "summary": "...", "strengths": ["..."], "gaps": ["..."], "next_steps": ["..."]}'
+    )
+
+
+def build_unit_mcq_prompts(
+    curriculum: dict[str, Any], mod: dict[str, Any], unit: dict[str, Any],
+    count: int, prior_stems: list[str], concept_stats: dict[str, Any], subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    tested = {k.lower() for k in concept_stats}
+    untested = [h["title"] for h in (unit.get("headings") or []) if h.get("title") and h["title"].lower() not in tested]
+    mastered = [f"{k} (got right {v.get('right', 0)}x — escalate to exam-hard)" for k, v in concept_stats.items() if int(v.get("right", 0)) > int(v.get("wrong", 0))]
+    missed = [f"{k} (missed {v.get('wrong', 0)}x — re-test from a fresh angle)" for k, v in concept_stats.items() if int(v.get("wrong", 0)) > 0 and int(v.get("wrong", 0)) >= int(v.get("right", 0))]
+    skills = module_linked_skills(curriculum, mod)
+    unit_text = strip_html_tags(unit.get("html") or "")[:9500] or unit.get("search_text") or unit["title"]
+
+    sys_p = (
+        f"You are an {p['role']} item writer.\nGenerate {count} realistic {p['short']} multiple-choice questions grounded STRICTLY in the provided unit.\n\n"
+        "STRICT GENERATION RULES:\n1. NO REPETITION: Never repeat, clone, or thinly rephrase any prior question stem or identical scenario listed below.\n"
+        "2. COVERAGE FIRST: Prioritize untested subtopics in this unit before revisiting previously tested concepts.\n"
+        "3. ADAPTIVE DIFFICULTY ESCALATION:\n"
+        f"   - For concepts already answered correctly (MASTERED): DO NOT ask basic recall. Escalate to 'exam-hard' — multi-constraint production scenarios, subtle edge cases ({p['distractor_hint']}), trade-offs, or debugging.\n"
+        "   - For concepts previously missed (MISSED): Write a fresh scenario from a different angle targeting the underlying misconception.\n"
+        f"   - For untested concepts: Write realistic 'applied' {p['short']} scenarios.\n"
+        "4. QUALITY: Exactly 4 plausible choices (A-D) of balanced length. Clear explanation covering why the right option wins AND why key distractors are wrong.\n\n"
+        'Return VALID JSON matching this exact schema:\n{"questions": [{"question": "<scenario or technical stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "difficulty": "foundation" | "applied" | "exam-hard", "concept_tag": "<specific concept/subtopic from this unit>", "explanation": "<concise explanation of right answer and distractor traps>"}]}'
+    )
+    user_p = (
+        f"Module: {mod['title']}\nUnit {unit['index']}: {unit['title']}\n\n"
+        f"{_sec('Untested Subtopics to Prioritize', untested)}"
+        f"{_sec('Previously Mastered Concepts (ESCALATE TO EXAM-HARD if revisiting)', mastered)}"
+        f"{_sec('Previously Missed Concepts (RE-TEST FROM FRESH ANGLE)', missed)}"
+        f"{_sec('Linked Target Skills', skills[:10])}"
+        f"{_sec('FORBIDDEN PRIOR STEMS (DO NOT REPEAT OR REPHRASE)', prior_stems[-35:])}"
+        f"UNIT STUDY CONTENT:\n{unit_text}\n\nGenerate {count} distinct, non-repeating questions for this unit."
+    )
+    return sys_p, user_p
+
+
+def build_quick_learn_prompts(curriculum: dict[str, Any], scope: str, target_id: str, module_id: str, subject: dict[str, Any] | None = None) -> tuple[str, str, str, str]:
+    p = _persona(subject)
+    if scope == "unit":
+        mod, unit = require_unit(curriculum, module_id, target_id)
+        title, usage_id, target = f"{mod['title']} · unit {unit['index']}: {unit['title']}", mod["id"], "4 to 6"
+        ctx = strip_html_tags(unit.get("html") or "")[:10500] or unit.get("search_text") or unit["title"]
+        skills = module_linked_skills(curriculum, mod)
+    elif scope == "module":
+        if not (mod := next((m for m in curriculum.get("modules", []) if m["id"] == target_id), None)):
+            raise ApiError(HTTPStatus.NOT_FOUND, f"unknown module: {target_id}")
+        title, usage_id, target = f"module {mod['index']:02d}: {mod['title']}", mod["id"], "6 to 9"
+        ctx = "\n\n".join(f"### unit {u['index']}: {u['title']}\n{t}" for u in mod.get("units", []) if not u.get("is_quiz") and (t := strip_html_tags(u.get("html") or "")[:1300]))[:14000]
+        skills = module_linked_skills(curriculum, mod)
+    elif scope == "objective":
+        if not (obj := next((o for o in curriculum.get("objectives", []) if o["id"] == target_id), None)):
+            raise ApiError(HTTPStatus.NOT_FOUND, f"unknown objective: {target_id}")
+        title, usage_id, target = f"objective: {obj['title']} ({obj.get('domain_weight_label', '')})", obj["id"], "6 to 9"
+        mods = {m["id"]: m for m in curriculum.get("modules", [])}
+        ctx = "\n\n".join(f"### {m['title']} — {u['title']}\n{t}" for lm in obj.get("linked_modules", [])[:3] if (m := mods.get(lm["id"])) for u in m.get("units", []) if not u.get("is_quiz") and (t := strip_html_tags(u.get("html") or "")[:900]))[:14000]
+        skills = list(obj.get("skills") or [])
+    else:
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"invalid scope: {scope}")
+
+    sys_p = (
+        f"You are an {p['role']} creating a high-yield Quick Learn cheat sheet so a learner can absorb the core concepts rapidly.\n"
+        f"Distill the material into {target} crisp main concepts, key syntax/rules ({p['focus']}), common traps, and rapid memory hooks.\n"
+        "Keep every item tight, scannable, and grounded ONLY in the provided material.\n\n"
+        f'Return VALID JSON matching this exact schema:\n{{"tldr": "<2-3 sentence executive summary of what matters most for {p["short"]}>", '
+        '"main_concepts": [{"term": "<concept name>", "explanation": "<crisp 1-2 sentence explanation>", "exam_tip": "<when to choose it or key distinction>"}], '
+        '"key_commands": [{"label": "<what it does>", "snippet": "<exact syntax, command, or rule>"}], '
+        '"exam_traps": ["<common misconception or trap>"], "memory_hooks": ["<short 1-line rule of thumb>"]}'
+    )
+    user_p = f"Scope: {scope}\nTopic: {title}\n\n" + (f"Target Skills:\n{_bullets(skills[:14])}\n\n" if skills else "") + f"STUDY MATERIAL:\n{ctx}\n\nGenerate the Quick Learn JSON cheat sheet now."
+    return sys_p, user_p, title, usage_id
+
+
+def build_explain_prompts(selected_text: str, module_title: str, unit_title: str, surrounding: str, different_analogy: bool, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    sys_p = (
+        f"You are a warm, crystal-clear {p['role']} teacher who makes technical concepts click instantly using plain everyday language and vivid visual analogies.\n"
+        "Explain the learner's highlighted passage clearly without unnecessary jargon.\n"
+        'Return VALID JSON matching this exact schema:\n{"title": "<short 2-6 word concept title>", "laymans_terms": "<2-4 clear, jargon-free sentences explaining what this actually means in plain English>", '
+        '"visual_analogy": "<1 vivid, easy-to-picture real-world analogy/example that makes the mechanism effortless to visualize>", '
+        f'"applied_example": "<{p["example_hint"]}>", "takeaway": "<1 punchy sentence to remember>"}}'
+    )
+    user_p = (
+        (f"Module / Topic: {module_title}\n" if module_title else "") + (f"Unit: {unit_title}\n" if unit_title else "")
+        + f'\nHIGHLIGHTED TEXT TO EXPLAIN:\n"""{selected_text}"""\n' + (f"\nSURROUNDING CONTEXT:\n{surrounding}\n" if surrounding else "")
+        + ("\nUse a fresh, creative everyday analogy different from standard textbook analogies.\n" if different_analogy else "") + "\nReturn the JSON explanation now."
+    )
+    return sys_p, user_p
+
+
+def build_textbook_prompts(curriculum: dict[str, Any], mod: dict[str, Any], unit: dict[str, Any], subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    secs = unit.get("sections") or []
+    all_html = [unit.get("html") or "", *(s.get("html") or "" for s in secs)]
+    all_vids = [*(unit.get("videos") or []), *(v for s in secs for v in (s.get("videos") or []))]
+    all_slides = [*(unit.get("slides") or []), *(sl for s in secs for sl in (s.get("slides") or []))]
+
+    unit_text = strip_html_tags("\n".join(all_html))[:7000]
+    transcript_parts = [
+        f"[Video: {v.get('title', 'lecture')}] " + " ".join(f"[{c.get('ts_label', '')}] {c.get('text', '')}" for c in (v.get("transcript_cues") or [])[:120])[:2400]
+        for v in all_vids[:5]
+    ]
+    slide_parts = [
+        f"[Slides: {s.get('filename', 'deck')}]\n" + "\n".join(f"Slide {pg.get('page')}: {pg.get('text', '')[:320]}" for pg in (s.get("pages") or [])[:20])
+        for s in all_slides[:2]
+    ]
+    combined = "\n\n".join(x for x in (unit_text, "\n\n".join(transcript_parts), "\n\n".join(slide_parts)) if x.strip())[:15000]
+
+    sys_p = (
+        f"You are an {p['role']} writing a clear, rigorous textbook chapter section for this lecture.\n"
+        "Synthesize the lecture notes, slide text, and video transcript into a self-contained study guide that explains WHY every concept and formula works.\n"
+        "Use crisp LaTeX math (\\(...\\) inline and $$...$$ display) for all mathematical expressions and cite specific slide numbers or video timestamps (e.g. 'slide 4', 'video 05:20') whenever available.\n\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"intuition": "<2-4 sentence big-picture intuition explaining what problem this lecture solves>", '
+        '"definitions": [{"name": "<definition or theorem name>", "formula": "<LaTeX formula wrapped in $$...$$ or empty>", "explanation": "<clear explanation>", "ref": "<slide N / video MM:SS or empty>"}], '
+        '"sections": [{"heading": "<concept walkthrough heading>", "body": "<clear textbook explanation with inline $...$ math>", "formula": "<optional display $$...$$ derivation>", "ref": "<optional slide/video ref>"}], '
+        '"worked_examples": [{"problem": "<concrete worked example problem with numbers or symbols>", "steps": ["<step 1>", "<step 2>", "<step 3>"], "answer": "<final boxed result with LaTeX>"}], '
+        '"pitfalls": ["<common misconception or exam trap>"]}'
+    )
+    user_p = (
+        f"Module: {mod['title']}\nUnit {unit['index']}: {unit['title']}\n\n"
+        f"SOURCE LECTURE MATERIAL (HTML, TRANSCRIPTS & SLIDES):\n{combined}\n\n"
+        "Generate the textbook chapter JSON now (include 2-5 definitions, 3-5 walkthrough sections, and 2 worked examples)."
+    )
+    return sys_p, user_p
+
+
+def build_proof_grader_prompt(problem: dict[str, Any], answer_text: str, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    sys_p = (
+        f"You are a fair, rigorous {p['role']} grading a learner's written derivation or proof.\n"
+        "Evaluate mathematical correctness, logic, edge cases, and clarity.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"score": <integer 0..100>, "summary": "<concise 2-4 sentence evaluation citing what was right and any missing step>", '
+        '"strengths": ["<strength>"], "gaps": ["<gap or algebraic mistake>"]}'
+    )
+    prompt_txt = strip_html_tags(problem.get("prompt_html") or problem.get("question") or "")[:2500]
+    sol_txt = strip_html_tags(problem.get("solution_html") or problem.get("explanation") or "")[:2500]
+    user_p = f"PROBLEM:\n{prompt_txt}\n\nREFERENCE SOLUTION:\n{sol_txt}\n\nLEARNER PROOF / DERIVATION:\n{answer_text[:4000]}\n\nGrade out of 100."
+    return sys_p, user_p
+
+
+def build_video_note_prompts(mode: str, video_title: str, transcript_text: str, cues_snippet: str, unit_title: str, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    base = (
+        f"You are an {p['role']} distilling a single lecture video transcript into crisp study notes.\n"
+        "Use valid LaTeX with balanced braces wrapped in \\(...\\) inline and $$...$$ display for all math.\n"
+        "Stay grounded strictly in the transcript below.\n\n"
+    )
+    if mode == "summary":
+        sys_p = base + (
+            'Return VALID JSON matching this exact schema:\n'
+            '{"headline": "<1-line core thesis of this video>", '
+            '"summary": "<3-5 crisp, clear sentences explaining what the lecturer walks through and why it matters>", '
+            '"example": "<1 short concrete example or illustration mentioned in the video, or empty string>"}'
+        )
+    elif mode == "key_points":
+        sys_p = base + (
+            'Return VALID JSON matching this exact schema:\n'
+            '{"points": [{"ts": "<MM:SS timestamp from transcript or empty>", "title": "<short 2-6 word takeaway>", "detail": "<1-2 crisp sentences with LaTeX if needed>"}]}'
+        )
+    else:  # formulas
+        sys_p = base + (
+            'Return VALID JSON matching this exact schema:\n'
+            '{"items": [{"name": "<formula, theorem, or definition name>", "formula": "<clean $$...$$ LaTeX with balanced braces, or empty>", '
+            '"meaning": "<1-2 sentence plain-English definition/when to use it>", "memory_hook": "<short exam-day rule of thumb>"}]}'
+        )
+    user_p = (
+        f"Lesson: {unit_title}\nVideo: {video_title}\nMode: {mode}\n\n"
+        f"TIMESTAMPED TRANSCRIPT:\n{cues_snippet or transcript_text[:10000]}\n\n"
+        "Generate the JSON response now."
+    )
+    return sys_p, user_p
+
+
+def build_study_note_prompts(mode: str, scope: str, title: str, content_text: str, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    scope_desc = "this entire module across all its units" if scope == "module" else "this single study unit"
+    base = (
+        f"You are an {p['role']} distilling {scope_desc} into high-signal study notes.\n"
+        "Use valid LaTeX with balanced braces wrapped in \\(...\\) inline and $$...$$ display for any math, or exact code/syntax tokens when technical.\n"
+        "Stay grounded strictly in the source material below. Zero fluff.\n\n"
+    )
+    if mode == "summary":
+        sys_p = base + (
+            'Return VALID JSON matching this exact schema:\n'
+            '{"headline": "<1-line core thesis>", '
+            '"summary": "<4-6 crisp sentences summarizing the main concepts and how they connect>", '
+            '"example": "<1 short concrete example or applied scenario from the material, or empty string>"}'
+        )
+    elif mode == "key_points":
+        ref_hint = "<unit number/name like 'unit 2' or section name>" if scope == "module" else "<short section/subtopic label or empty>"
+        sys_p = base + (
+            'Return VALID JSON matching this exact schema:\n'
+            f'{{"points": [{{"ref": "{ref_hint}", "title": "<short 2-6 word takeaway>", "detail": "<1-2 crisp sentences with LaTeX or syntax if needed>"}}]}}'
+        )
+    elif mode == "exam_notes":
+        sys_p = base + (
+            "Create EXHAUSTIVE, high-density exam-readiness notes covering ALL important details from the source material.\n"
+            "Do NOT summarize away or omit specifics: capture every concept, exact SQL/CLI/API syntax, parameter, option, privilege/permission, limit, default, comparison, trade-off, edge case, and rule needed to answer tricky exam questions.\n"
+            "Keep prose zero-fluff (no filler transitions), but include as many sections and bullet points as necessary so nothing testable is left out.\n"
+            "NEVER wrap SQL, CLI commands, API names, or code snippets in LaTeX $...$ or \\(...\\); use backticks (`...`) for code/SQL and reserve LaTeX strictly for mathematical formulas.\n"
+            'Return VALID JSON matching this exact schema:\n'
+            '{"sections": [{"topic": "<2-6 word concept/topic name>", '
+            '"what_it_is": "<1-2 crisp sentences defining exactly what it is, how it works, and when it is used>", '
+            '"points": ["<exhaustive, specific testable fact, syntax/command, parameter, permission, limit, or comparison>"], '
+            '"exam_trap": "<common exam misconception, gotcha, or subtle distinction to watch out for, or empty string>"}]}'
+        )
+    else:  # formulas
+        sys_p = base + (
+            'Return VALID JSON matching this exact schema:\n'
+            '{"items": [{"name": "<formula, theorem, command, or definition name>", '
+            '"formula": "<clean $$...$$ LaTeX with balanced braces, or exact syntax/command snippet, or empty>", '
+            '"meaning": "<1-2 sentence plain-English definition and when to use it>", '
+            '"memory_hook": "<short exam-day rule of thumb>"}]}'
+        )
+    user_p = (
+        f"Scope: {scope}\nTitle: {title}\nMode: {mode}\n\n"
+        f"SOURCE CONTENT:\n{content_text}\n\n"
+        "Generate the JSON response now."
+    )
+    return sys_p, user_p
+
+
+def build_mindmap_prompts(
+    title: str,
+    units_meta: list[dict[str, Any]],
+    content_text: str,
+    subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    unit_list = "\n".join(f"- {u.get('id', '')}: unit {u.get('index', '')} - {u.get('title', '')}" for u in units_meta)
+    sys_p = (
+        f"You are an {p['role']} building an interactive NotebookLM-style concept mindmap for a study module.\n"
+        "Organize the module into a clear 3-level hierarchy: root (module) -> 4 to 7 main branches (units/core themes) -> 2 to 5 concrete sub-concepts per branch (and optional 3rd-level details where helpful).\n"
+        "Keep node labels short (2-5 words, scannable) and each node's summary crisp (1-2 sentences explaining what it is, with \\(...\\) LaTeX if needed). Zero fluff.\n"
+        "Each line in SOURCE CONTENT is prefixed with [L1], [L2], etc. For every branch and sub-concept node, include line_refs: an array of 1 to 5 integer line numbers from [L#] that directly explain or support that topic/sub-topic on the page.\n"
+        "When a branch or sub-node corresponds to one of the listed unit IDs, set its unit_id to that exact ID; otherwise use empty string.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"root": {"id": "root", "label": "<short module title>", "summary": "<1-2 sentence overview>", "unit_id": "", "line_refs": [1], '
+        '"children": [{"id": "b1", "label": "<2-5 word branch>", "unit_id": "<unit_id or empty>", "summary": "<1-2 sentence explanation>", "line_refs": [2, 3], '
+        '"children": [{"id": "b1-1", "label": "<2-5 word concept>", "unit_id": "<unit_id or empty>", "summary": "<1 sentence what it is>", "line_refs": [4], "children": []}]}]}}'
+    )
+    user_p = (
+        f"Module Title: {title}\n"
+        + (f"Units:\n{unit_list}\n\n" if unit_list else "\n")
+        + f"SOURCE CONTENT:\n{content_text}\n\n"
+        + "Generate the mindmap JSON now."
+    )
+    return sys_p, user_p
+
+
+def build_ask_selection_system_prompt(selected_text: str, module_title: str, unit_title: str, surrounding: str, subject: dict[str, Any] | None = None) -> str:
+    p = _persona(subject)
+    return (
+        f"You are a clear, patient {p['role']} answering the learner's direct questions about a passage they highlighted while studying.\n"
+        "Rules:\n"
+        "1. Answer the learner's specific question directly, concisely, and in plain language first, then add mathematical/technical depth if helpful.\n"
+        "2. Use crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display (always double-check balanced braces) for any math.\n"
+        "3. Use short paragraphs, bullet points, and concrete examples.\n\n"
+        + (f"Topic / Module: {module_title}\n" if module_title else "")
+        + (f"Unit: {unit_title}\n" if unit_title else "")
+        + f'HIGHLIGHTED PASSAGE:\n"""{selected_text[:1800]}"""\n'
+        + (f"\nSURROUNDING CONTEXT:\n{surrounding[:1800]}\n" if surrounding else "")
+    )
+
+
+def build_free_chat_system_prompt() -> str:
+    return (
+        "You are a concise, clear, helpful AI assistant in a clean, context-free chat.\n"
+        "Answer the user's question directly using short paragraphs, bullet points when helpful, "
+        "and crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display (always balanced braces) for any math."
+    )
+
+
+def build_ai_flashcard_prompts(selected_text: str, module_title: str, unit_title: str, surrounding: str, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+    p = _persona(subject)
+    sys_p = (
+        f"You are an {p['role']} creating one sharp, exam-ready active-recall flashcard from a learner's highlighted passage.\n"
+        "Rules:\n"
+        "1. Front: one concise, specific question or recall prompt (max 18 words) that tests the core concept without giving away the answer.\n"
+        "2. Back: a crisp, accurate answer (max 65 words) preserving exact syntax, keywords, or LaTeX formulas wrapped in \\(...\\) if mathematical.\n"
+        "3. No fluff or filler.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"front": "<concise question>", "back": "<crisp answer>", "tag": "<2-4 word topic tag>"}'
+    )
+    user_p = (
+        (f"Module: {module_title}\n" if module_title else "")
+        + (f"Unit: {unit_title}\n" if unit_title else "")
+        + f'HIGHLIGHTED TEXT:\n"""{selected_text[:1800]}"""\n'
+        + (f"\nCONTEXT:\n{surrounding[:900]}\n" if surrounding else "")
+        + "\nReturn the flashcard JSON now."
+    )
+    return sys_p, user_p

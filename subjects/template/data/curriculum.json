@@ -1,0 +1,155 @@
+{
+  "meta": {
+    "title": "universal study template",
+    "subtitle": "minimal pluggable blueprint for new exams, courses, or custom study apps",
+    "generated_at": "2026-12-02T11:15:23Z",
+    "total_domains": 1,
+    "total_objectives": 1,
+    "total_skills": 3,
+    "total_modules": 1,
+    "total_units": 2
+  },
+  "skills_measured": {
+    "audience_html": "<p>minimal pluggable blueprint for new exams, courses, or custom study apps. edit <code>subjects/template/data/curriculum.json</code> or add a custom <code>build_content.py</code> in that folder to populate domains, objectives, modules, units, and flashcards.</p>"
+  },
+  "domains": [
+    {
+      "id": "template-dom-1",
+      "code": "d1",
+      "title": "core foundations",
+      "weight_label": "100%",
+      "weight": 100,
+      "weight_min": 100,
+      "weight_max": 100,
+      "icon": "layers",
+      "objective_ids": [
+        "template-obj-1"
+      ],
+      "module_ids": [
+        "template-mod-01"
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "template-obj-1",
+      "index": 1,
+      "domain_id": "template-dom-1",
+      "domain_title": "core foundations",
+      "domain_weight": 100,
+      "domain_weight_label": "100%",
+      "title": "master core starter template concepts",
+      "skills": [
+        "understand fundamental architecture and mental models for starter template",
+        "apply best practices and avoid common pitfalls in starter template",
+        "use active recall flashcards, adaptive quizzes, and quick learn sheets"
+      ],
+      "linked_modules": [
+        {
+          "id": "template-mod-01",
+          "index": 1,
+          "title": "getting started with starter template",
+          "icon": "layers"
+        }
+      ],
+      "quiz_questions": [],
+      "gemini_prompt": "Quiz me interactively on universal study template (minimal pluggable blueprint for new exams, courses, or custom study apps) and grade me out of 100 with JSON feedback.",
+      "study_questions": [
+        "what are the three most important mental models in starter template?"
+      ],
+      "flashcards": [
+        {
+          "id": "template-fc-1",
+          "front": "how is starter template wired into the universal study hub?",
+          "back": "all shared ui primitives and apis live in core/, while subjects/template/ holds only subject.json and data/.",
+          "tag": "workspace architecture",
+          "unit_index": 1,
+          "match_type": "heading",
+          "match_key": "how this workspace works"
+        }
+      ]
+    }
+  ],
+  "learning_paths": [
+    {
+      "id": "template-lp-1",
+      "index": 1,
+      "code": "lp1",
+      "domain_id": "template-dom-1",
+      "title": "starter template fundamentals",
+      "url": "",
+      "module_ids": [
+        "template-mod-01"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "template-mod-01",
+      "slug": "getting-started-template",
+      "index": 1,
+      "title": "getting started with starter template",
+      "icon": "layers",
+      "domain_id": "template-dom-1",
+      "learning_path_title": "starter template fundamentals",
+      "learning_path_url": "",
+      "linked_objective_ids": [
+        "template-obj-1"
+      ],
+      "unit_count": 2,
+      "image_count": 0,
+      "url": "",
+      "gemini_prompt": "Test my understanding of universal study template and grade me out of 100.",
+      "units": [
+        {
+          "id": "template-mod-01-u01",
+          "index": 1,
+          "title": "overview & setup",
+          "is_quiz": false,
+          "is_exercise": false,
+          "url": "",
+          "headings": [
+            {
+              "title": "how this workspace works"
+            },
+            {
+              "title": "study workflow"
+            }
+          ],
+          "search_text": "welcome to universal study template. minimal pluggable blueprint for new exams, courses, or custom study apps. every feature from core works automatically here: guided read aloud, inline flashcards, adaptive unit quizzes, spaced repetition decay, obsidian knowledge graph, and gemini coaching.",
+          "html": "<p>welcome to <strong>universal study template</strong> — minimal pluggable blueprint for new exams, courses, or custom study apps.</p><h3>how this workspace works</h3><p>this workspace lives in <code>subjects/template/</code> and inherits every reusable component from <code>core/</code>. updates to the shared components, read-aloud player, 3d outline rail, knowledge graph, or gemini coaching automatically apply here.</p><div class=\"notion-callout callout-info\"><span class=\"callout-icon\" data-icon=\"info\"></span><div class=\"callout-body\"><div class=\"callout-title\">ready to customize</div><p>populate <code>subjects/template/data/curriculum.json</code> with your own domains, modules, and units, or add a <code>build_content.py</code> script to compile markdown notes directly.</p></div></div><h3>study workflow</h3><ul><li>highlight any sentence to <strong>explain simply</strong>, <strong>speak</strong> aloud, or <strong>make flashcard</strong>.</li><li>click <strong>read aloud</strong> to step through each paragraph with live boxed focus.</li><li>mark units read to earn completion chimes, confetti, and spaced-repetition tracking.</li></ul>"
+        },
+        {
+          "id": "template-mod-01-u02",
+          "index": 2,
+          "title": "key concepts & next steps",
+          "is_quiz": false,
+          "is_exercise": false,
+          "url": "",
+          "headings": [
+            {
+              "title": "adding custom content"
+            }
+          ],
+          "search_text": "adding custom content to universal study template. add modules, objectives, concept hubs, and local images inside subjects/template/.",
+          "html": "<h3>adding custom content</h3><p>edit <code>subjects/template/subject.json</code> to tune the accent color, icon, ai coach persona, exam pace target, and knowledge graph concept hubs.</p><p>then open the <strong>practice & mastery studio</strong> below to generate custom mcqs and flashcards with gemini, or test the <strong>unit quiz</strong> right underneath this unit.</p>"
+        }
+      ],
+      "quiz_questions": [],
+      "study_questions": [
+        "explain the core goal and architecture of starter template."
+      ],
+      "flashcards": [
+        {
+          "id": "template-mfc-1",
+          "front": "where do shared components live across all workspaces?",
+          "back": "in core/web/js/components and core/backend/ — edit once and every subject workspace updates immediately.",
+          "tag": "architecture",
+          "unit_index": 1,
+          "match_type": "heading",
+          "match_key": "how this workspace works"
+        }
+      ]
+    }
+  ]
+}

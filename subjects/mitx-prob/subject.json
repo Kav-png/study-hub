@@ -1,0 +1,35 @@
+{
+  "slug": "mitx-prob",
+  "short_name": "6.431x prob",
+  "title": "mitx probability",
+  "readiness_title": "6.431x probability mastery",
+  "subtitle": "mitx 6.431x — probability models, conditioning, bayes' rule, random variables, limit theorems, bernoulli/poisson processes & markov chains",
+  "category": "mitx micromasters",
+  "badge": "6.431x",
+  "icon": "compass",
+  "accent": "#bf5af2",
+  "order": 3,
+  "pace_target_sec": 120,
+  "example_label": "in probability modeling",
+  "images_dir": "../../../mitx-scraper/output/mitx-prob/images",
+  "media_dir": "../../../mitx-scraper/output/mitx-prob/media",
+  "question_styles": ["mcq", "multiselect", "numerical", "formula", "multipart", "proof"],
+  "ai_persona": {
+    "role": "MIT 6.431x Probability (Tsitsiklis) professor and problem-set coach",
+    "focus": "probability axioms, conditioning, independence, Bayes' rule, counting, discrete & continuous random variables, expectation/variance, transforms, joint distributions, Bayesian inference, LLN/CLT, Bernoulli/Poisson processes, and Markov chains",
+    "distractor_hint": "subtle independence vs conditional independence, total expectation/variance, memorylessness, and Markov steady-state traps",
+    "example_field_hint": "concrete probability calculation or conditioning setup with LaTeX formulas"
+  },
+  "concept_hubs": [
+    { "id": "concept-axioms", "label": "axioms & conditioning", "keywords": ["axiom", "sample space", "conditional", "bayes", "total probability", "independence", "counting", "combinator"] },
+    { "id": "concept-discrete-rv", "label": "discrete random variables", "keywords": ["pmf", "bernoulli", "binomial", "geometric", "poisson", "expectation", "variance", "linearity"] },
+    { "id": "concept-continuous-rv", "label": "continuous & normal", "keywords": ["pdf", "cdf", "normal", "gaussian", "exponential", "uniform", "joint", "marginal", "convolution"] },
+    { "id": "concept-bayes-inf", "label": "bayesian inference", "keywords": ["map", "lms", "llms", "posterior", "prior", "beta", "bayesian", "estimator"] },
+    { "id": "concept-limits", "label": "inequalities & limit theorems", "keywords": ["markov inequality", "chebyshev", "weak law", "lln", "clt", "central limit", "chernoff", "convergence"] },
+    { "id": "concept-processes", "label": "bernoulli & poisson processes", "keywords": ["poisson process", "bernoulli process", "interarrival", "merging", "splitting", "memoryless", "erlang"] },
+    { "id": "concept-markov", "label": "markov chains", "keywords": ["markov chain", "transition", "recurrent", "transient", "steady-state", "stationary", "absorbing", "birth-death"] }
+  ],
+  "links": [
+    { "label": "mitx dashboard", "url": "https://learn.mit.edu/dashboard" }
+  ]
+}

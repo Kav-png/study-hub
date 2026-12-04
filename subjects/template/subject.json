@@ -1,0 +1,27 @@
+{
+  "slug": "template",
+  "short_name": "starter template",
+  "title": "universal study template",
+  "readiness_title": "starter template readiness",
+  "subtitle": "minimal pluggable blueprint for new exams, courses, or custom study apps",
+  "category": "blueprint",
+  "badge": "reusable core",
+  "icon": "layers",
+  "accent": "#30d158",
+  "hero_gradient": "radial-gradient(circle at 72% 24%, rgba(48, 209, 88, 0.30), rgba(100, 210, 255, 0.10) 38%, rgba(20, 20, 24, 0.96) 76%)",
+  "order": 99,
+  "pace_target_sec": 90,
+  "example_label": "in practice",
+  "images_dir": "images",
+  "ai_persona": {
+    "role": "expert technical mentor and study coach",
+    "focus": "core concepts, mental models, practical trade-offs, and active recall",
+    "distractor_hint": "subtle conceptual distinctions and common misconceptions",
+    "example_field_hint": "concrete practical example connecting the analogy back to real-world engineering"
+  },
+  "concept_hubs": [
+    { "id": "concept-architecture", "label": "architecture", "keywords": ["architecture", "core", "workspace", "module", "component"] },
+    { "id": "concept-active-recall", "label": "active recall", "keywords": ["flashcard", "quiz", "recall", "spaced", "read"] }
+  ],
+  "links": []
+}

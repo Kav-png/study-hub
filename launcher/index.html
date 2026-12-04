@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="macos">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0e11" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="study hub" />
+  <title>study hub — workspaces</title>
+  <link rel="stylesheet" href="/core/styles.css" />
+  <link rel="stylesheet" href="/launcher/launcher.css" />
+</head>
+<body class="ps5-body">
+  <div id="ps5BackdropA" class="ps5-backdrop is-visible" aria-hidden="true"></div>
+  <div id="ps5BackdropB" class="ps5-backdrop" aria-hidden="true"></div>
+
+  <div class="ps5-shell">
+    <header class="ps5-topbar">
+      <div class="ps5-brand">
+        <span class="ps5-brand-dot"></span>
+        <span data-icon="layers" data-size="16"></span>
+        <span class="ps5-brand-name">study hub</span>
+        <span class="ps5-brand-sub">universal workspace launcher</span>
+      </div>
+      <div class="ps5-top-meta">
+        <span id="ps5EnvPill" class="ps5-pill ps5-env-pill hidden">local</span>
+        <span id="ps5VersionPill" class="ps5-pill ps5-version-pill">v1.0.0</span>
+        <span id="ps5ApiStatus" class="ps5-pill">
+          <span id="ps5ApiDot" class="status-dot dot-amber"></span>
+          <span id="ps5ApiText">gemini</span>
+        </span>
+        <button id="ps5SfxBtn" class="ps5-pill ps5-pill-btn" type="button" title="toggle navigation sounds">
+          <span id="ps5SfxIcon" data-icon="volume-2" data-size="13"></span>
+          <span id="ps5SfxText">sfx</span>
+        </button>
+        <span id="ps5Clock" class="ps5-clock">--:--</span>
+      </div>
+    </header>
+
+    <main class="ps5-main">
+      <section class="ps5-carousel-wrap" aria-label="workspaces carousel">
+        <div id="ps5Carousel" class="ps5-carousel" role="listbox" aria-label="select a workspace"></div>
+      </section>
+
+      <section id="ps5Hero" class="ps5-hero-stage" aria-live="polite">
+        <div class="ps5-hero-slide is-active"><div class="loading-state">loading workspaces…</div></div>
+      </section>
+    </main>
+
+    <footer class="ps5-footer">
+      <div class="ps5-hints">
+        <span><kbd>←</kbd> <kbd>→</kbd> navigate</span>
+        <span><kbd>enter</kbd> open workspace</span>
+        <span><kbd>1</kbd>–<kbd>9</kbd> quick jump</span>
+        <span><kbd>n</kbd> new workspace</span>
+      </div>
+      <div class="ps5-footer-note">shared core · pluggable subjects</div>
+    </footer>
+  </div>
+
+  <div id="sheetModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="dialog">
+    <div id="sheetModalCard" class="modal-card">
+      <div class="modal-header">
+        <h3 class="inline-icon-row"><span id="sheetModalIcon"></span><span id="sheetModalTitle"></span></h3>
+        <button type="button" class="icon-btn" data-close-modal="sheetModal" aria-label="close" data-icon="x" data-size="15"></button>
+      </div>
+      <div id="sheetModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/launcher/launcher.js"></script>
+</body>
+</html>
