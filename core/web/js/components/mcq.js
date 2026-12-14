@@ -34,10 +34,31 @@ export function getMcqsForItem(itemId, item) {
   return [...official, ...generated];
 }
 
+function formatMcqText(raw) {
+  const normalized = String(raw || "")
+    .replace(/(?<!\\)\$([A-Z][A-Z0-9_]{1,}(?:\s+[A-Z0-9_]{2,})*)\$/g, "`$1`")
+    .replace(/\\\(([A-Z][A-Z0-9_]{1,}(?:\s+[A-Z0-9_]{2,})*)\\\)/g, "`$1`");
+  const spans = [];
+  let s = normalized.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = spans.length;
+    spans.push(`<code>${escapeHtml(code)}</code>`);
+    return `@@MCQ_CODE_${idx}@@`;
+  });
+  s = escapeHtml(s).replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+  return s.replace(/@@MCQ_CODE_(\d+)@@/g, (_, i) => spans[Number(i)] ?? "");
+}
+
 function difficultyClass(diff) {
   if (diff === "exam-hard") return "diff-exam-hard";
   if (diff === "foundation") return "diff-foundation";
   return "diff-applied";
+}
+
+function priorityLabel(reason) {
+  if (reason === "incorrect") return ["retry missed", "is-incorrect"];
+  if (reason === "decayed") return ["refresh decayed", "is-decayed"];
+  if (reason === "untested") return ["new point", "is-untested"];
+  return null;
 }
 
 export function renderMcqList({
@@ -66,6 +87,7 @@ export function renderMcqList({
           const hasKey = typeof q.correct_index === "number";
           const tagText = q.sourceLabel || q.concept_tag || q.tag || "";
           const pq = perQStats[qKey];
+          const prio = priorityLabel(q.priority_reason);
           const paceHtml = pq
             ? `<span class="weight-tag">${pq.seconds}s${pq.pace_label ? ` · ${escapeHtml(pq.pace_label)}` : ""}</span>`
             : q.elapsedSec
@@ -77,6 +99,8 @@ export function renderMcqList({
               <div class="mcq-card-top">
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   ${q.difficulty ? `<span class="diff-badge ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span>` : ""}
+                  ${prio ? `<span class="priority-pill ${prio[1]}">${prio[0]}</span>` : ""}
+                  ${q.unit_index ? `<span class="weight-tag">u${escapeHtml(String(q.unit_index))}</span>` : ""}
                   ${tagText ? `<span class="tag-chip">${escapeHtml(tagText)}</span>` : ""}
                   ${paceHtml}
                 </div>
@@ -94,7 +118,7 @@ export function renderMcqList({
                   }
                 </div>
               </div>
-              <div class="mcq-stem">${idx + 1}. ${escapeHtml(q.question)}</div>
+              <div class="mcq-stem">${idx + 1}. ${formatMcqText(q.question)}</div>
               <div class="mcq-options">
                 ${(q.choices || [])
                   .map((choice, ci) => {
@@ -108,7 +132,7 @@ export function renderMcqList({
                     return `
                       <button type="button" class="${cls}" ${pickAttr}="${escapeHtml(qKey)}"${uidAttr} data-choice-idx="${ci}">
                         <span class="mcq-letter">${CHOICE_LETTERS[ci] || ci + 1}</span>
-                        <span>${escapeHtml(choice)}</span>
+                        <span>${formatMcqText(choice)}</span>
                       </button>
                     `;
                   })
@@ -116,7 +140,7 @@ export function renderMcqList({
               </div>
               ${
                 isRevealed && q.explanation
-                  ? `<div class="mcq-explanation"><strong>explanation:</strong> ${escapeHtml(q.explanation)}</div>`
+                  ? `<div class="mcq-explanation"><strong>explanation:</strong> ${formatMcqText(q.explanation)}</div>`
                   : ""
               }
             </div>

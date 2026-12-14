@@ -1,8 +1,15 @@
 /* Offline KaTeX math rendering + safe recursive-descent numeric & symbolic equivalence evaluator (zero eval) */
 
+function looksLikeSqlOrCodeToken(inner) {
+  const s = String(inner || "").trim();
+  if (!s || s.includes("\\") || /[=<>+\-*/^(){}\[\]|]/.test(s)) return false;
+  return /^[A-Z][A-Z0-9_]{1,}(?:\s+[A-Z0-9_]{2,})*$/.test(s);
+}
+
 function looksLikeInlineMath(inner) {
   const s = inner.trim();
   if (!s || s.length > 260) return false;
+  if (looksLikeSqlOrCodeToken(s)) return false;
   // Reject currency-to-currency prose like "$1 if the sum ... Bob gets $3"
   if (/^\d+(?:[.,]\d+)?\s+[a-zA-Z]{2,}/.test(s)) return false;
   if (/[a-zA-Z]{2,}\s+[a-zA-Z]{2,}\s+[a-zA-Z]{2,}/.test(s) && !/\\[a-zA-Z]+/.test(s)) return false;
@@ -54,7 +61,10 @@ export function upgradeSafeInlineDollars(text) {
     (match, dispDollar, dispBracket, inlineParen, inlineDollar) => {
       if (dispDollar !== undefined) return `$$${repairLatexBraces(dispDollar)}$$`;
       if (dispBracket !== undefined) return `\\[${repairLatexBraces(dispBracket)}\\]`;
-      if (inlineParen !== undefined) return `\\(${repairLatexBraces(inlineParen)}\\)`;
+      if (inlineParen !== undefined) {
+        return looksLikeSqlOrCodeToken(inlineParen) ? inlineParen.trim() : `\\(${repairLatexBraces(inlineParen)}\\)`;
+      }
+      if (looksLikeSqlOrCodeToken(inlineDollar)) return inlineDollar.trim();
       return looksLikeInlineMath(inlineDollar) ? `\\(${repairLatexBraces(inlineDollar)}\\)` : match;
     }
   );

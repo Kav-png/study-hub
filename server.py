@@ -5,11 +5,49 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 
-from core.backend.gemini import estimate_cost_usd, summarize_usage
-from core.backend.http_app import StudyHubHandler, run_server
-from core.backend.progress import compute_decayed_score, compute_pace_adjusted_score, parse_feedback_payload
-from core.backend.prompts import _is_near_duplicate
+
+def _parse_dotenv_file(path: Path) -> None:
+    if not path.is_file():
+        return
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if not key:
+            continue
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        os.environ.setdefault(key, val)
+
+
+def _load_dotenv_defaults(repo_dir: Path | None = None) -> None:
+    """Load .env.local then .env with os.environ.setdefault so real env > .env.local > .env."""
+    if os.environ.get("STUDY_HUB_DISABLE_DOTENV", "").strip().lower() in ("1", "true", "yes"):
+        return
+    root = repo_dir or Path(__file__).resolve().parent
+    _parse_dotenv_file(root / ".env.local")
+    _parse_dotenv_file(root / ".env")
+
+
+_load_dotenv_defaults()
+
+from core.backend.gemini import estimate_cost_usd, summarize_usage  # noqa: E402
+from core.backend.http_app import StudyHubHandler, run_server  # noqa: E402
+from core.backend.progress import compute_decayed_score, compute_pace_adjusted_score, parse_feedback_payload  # noqa: E402
+from core.backend.prompts import _is_near_duplicate  # noqa: E402
 
 __all__ = [
     "StudyHubHandler",

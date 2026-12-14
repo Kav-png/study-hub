@@ -18,8 +18,18 @@ const STUDY_NOTE_MODES = [
   ["exam_notes", "clipboard-list", "exam notes", "low-fluff points & what it is"],
 ];
 
-function formatExamText(raw) {
-  return escapeHtml(raw || "").replace(/`([^`\n]+)`/g, "<code>$1</code>");
+function formatStudyText(raw) {
+  const normalized = String(raw || "")
+    .replace(/(?<!\\)\$([A-Z][A-Z0-9_]{1,}(?:\s+[A-Z0-9_]{2,})*)\$/g, "`$1`")
+    .replace(/\\\(([A-Z][A-Z0-9_]{1,}(?:\s+[A-Z0-9_]{2,})*)\\\)/g, "`$1`");
+  const spans = [];
+  let s = normalized.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = spans.length;
+    spans.push(`<code>${escapeHtml(code)}</code>`);
+    return `@@VS_CODE_${idx}@@`;
+  });
+  s = escapeHtml(s).replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+  return s.replace(/@@VS_CODE_(\d+)@@/g, (_, i) => spans[Number(i)] ?? "");
 }
 
 function parseMmSs(ts) {
@@ -33,9 +43,9 @@ function parseMmSs(ts) {
 function renderNoteBodyHtml(mode, note, vidId = "") {
   if (mode === "summary") {
     return `
-      ${note.headline ? `<div class="vid-note-headline">${escapeHtml(note.headline)}</div>` : ""}
-      <p class="vid-note-text">${escapeHtml(note.summary || "")}</p>
-      ${note.example ? `<div class="vid-note-example"><strong>example:</strong> ${escapeHtml(note.example)}</div>` : ""}`;
+      ${note.headline ? `<div class="vid-note-headline">${formatStudyText(note.headline)}</div>` : ""}
+      <p class="vid-note-text">${formatStudyText(note.summary || "")}</p>
+      ${note.example ? `<div class="vid-note-example"><strong>example:</strong> ${formatStudyText(note.example)}</div>` : ""}`;
   }
   if (mode === "key_points") {
     return `
@@ -49,7 +59,7 @@ function renderNoteBodyHtml(mode, note, vidId = "") {
                 ? `<button type="button" class="transcript-ts transcript-seek-btn" data-seek-vid="${escapeHtml(vidId)}" data-seek-sec="${sec}">${escapeHtml(rawTag)}</button>`
                 : `<span class="transcript-ts">${escapeHtml(rawTag)}</span>`
               : "";
-            return `<li>${tagHtml}<div><strong>${escapeHtml(pt.title || "")}:</strong> ${escapeHtml(pt.detail || "")}</div></li>`;
+            return `<li>${tagHtml}<div><strong>${formatStudyText(pt.title || "")}:</strong> ${formatStudyText(pt.detail || "")}</div></li>`;
           })
           .join("")}
       </ul>`;
@@ -61,14 +71,14 @@ function renderNoteBodyHtml(mode, note, vidId = "") {
           .map(
             (sec) => `
             <div class="exam-note-card">
-              <div class="exam-note-topic">${escapeHtml(sec.topic || "")}</div>
-              ${sec.what_it_is ? `<div class="exam-note-def"><span class="exam-note-kicker">what it is:</span> ${formatExamText(sec.what_it_is)}</div>` : ""}
+              <div class="exam-note-topic">${formatStudyText(sec.topic || "")}</div>
+              ${sec.what_it_is ? `<div class="exam-note-def"><span class="exam-note-kicker">what it is:</span> ${formatStudyText(sec.what_it_is)}</div>` : ""}
               ${
                 sec.points?.length
-                  ? `<ul class="exam-note-points">${sec.points.map((pt) => `<li>${formatExamText(pt)}</li>`).join("")}</ul>`
+                  ? `<ul class="exam-note-points">${sec.points.map((pt) => `<li>${formatStudyText(pt)}</li>`).join("")}</ul>`
                   : ""
               }
-              ${sec.exam_trap ? `<div class="exam-note-trap"><span class="exam-note-kicker">watch out:</span> ${formatExamText(sec.exam_trap)}</div>` : ""}
+              ${sec.exam_trap ? `<div class="exam-note-trap"><span class="exam-note-kicker">watch out:</span> ${formatStudyText(sec.exam_trap)}</div>` : ""}
             </div>`
           )
           .join("")}
@@ -82,8 +92,8 @@ function renderNoteBodyHtml(mode, note, vidId = "") {
           <div class="ql-concept-card">
             <div class="ql-concept-term">${escapeHtml(it.name || "")}</div>
             ${it.formula ? `<div class="tb-formula-block">${escapeHtml(it.formula)}</div>` : ""}
-            <div class="ql-concept-exp">${escapeHtml(it.meaning || "")}</div>
-            ${it.memory_hook ? `<div class="ql-concept-tip">${escapeHtml(it.memory_hook)}</div>` : ""}
+            <div class="ql-concept-exp">${formatStudyText(it.meaning || "")}</div>
+            ${it.memory_hook ? `<div class="ql-concept-tip">${formatStudyText(it.memory_hook)}</div>` : ""}
           </div>`
         )
         .join("")}

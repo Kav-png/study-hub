@@ -12,8 +12,11 @@ function resolveApiUrl(path) {
   if (
     path === "/api/subject" ||
     path === "/api/curriculum" ||
+    path === "/api/study-notes" ||
     path === "/api/progress" ||
     path.startsWith("/api/progress/") ||
+    path.startsWith("/api/plan/") ||
+    path.startsWith("/api/cal/") ||
     path === "/api/import-feedback" ||
     path === "/api/notebooklm-pack" ||
     path.startsWith("/api/notebooklm-pack?") ||

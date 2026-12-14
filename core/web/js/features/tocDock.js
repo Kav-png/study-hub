@@ -283,6 +283,8 @@ export function mountModuleToc(page, mod) {
 
   // Build flat ordered spy targets (each unit + its h3 parts + notes + studio)
   const targets = [];
+  const mcEl = document.getElementById("sec-master-checklist");
+  if (mcEl) targets.push({ kind: "section", sectionId: "sec-master-checklist", unitId: null, unitIndex: null, unitTitle: "master checklist", partTitle: "master checklist", subId: null, el: mcEl });
   unitData.forEach(({ unit, el, subs }) => {
     if (el) targets.push({ kind: "unit", unitId: unit.id, unitIndex: unit.index, unitTitle: unit.title, partTitle: unit.title, subId: null, el });
     subs.forEach((s) => {
@@ -385,10 +387,92 @@ export function mountObjectiveToc(page, obj) {
     </div>
     <div class="toc-3d-stage" id="tocStage">
       <div class="toc-title">on this page</div>
+      <a href="#module/${mod.id}/sec-master-checklist" class="toc-link toc-item-3d" data-toc-section="sec-master-checklist">
+        ${lucide("list-checks", 12)} <span class="toc-link-text">master checklist</span>
+      </a>
       ${sections
         .map(
           (s) =>
             `<a href="#objective/${obj.id}/${s.id}" class="toc-link toc-item-3d ${s.cta ? "toc-cta" : ""}" data-toc-section="${s.id}">
+              ${lucide(s.icon, 12)} <span class="toc-link-text">${escapeHtml(s.label)}</span>
+            </a>`
+        )
+        .join("")}
+    </div>
+  `;
+
+  toc.querySelectorAll("a.toc-link").forEach((a) => {
+    a.addEventListener("click", (e) => {
+      const href = a.getAttribute("href") || "";
+      const anchor = href.replace(/^#/, "").split("/")[2];
+      const targetEl = anchor ? document.getElementById(anchor) : null;
+      if (targetEl) {
+        e.preventDefault();
+        history.replaceState(null, "", href);
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
+
+  const targets = sections
+    .map((s) => ({ sectionId: s.id, label: s.label, el: document.getElementById(s.id) }))
+    .filter((t) => t.el);
+
+  const scroller = document.getElementById("contentLayout");
+  const statusPartEl = document.getElementById("tocStatusPart");
+  const statusPctEl = document.getElementById("tocStatusPct");
+  const fillEl = document.getElementById("tocProgressFill");
+
+  const offSpy = wireScrollSpy(toc, scroller, targets, (active, pct) => {
+    if (statusPctEl) statusPctEl.textContent = `${pct}%`;
+    if (fillEl) fillEl.style.width = `${pct}%`;
+    if (statusPartEl) statusPartEl.textContent = active.label;
+    toc.querySelectorAll("[data-toc-section]").forEach((el) => {
+      el.classList.toggle("is-current", el.getAttribute("data-toc-section") === active.sectionId);
+    });
+  });
+
+  const lensCtrl = wire3DFishEye(toc, (a) => a.click());
+  activeCleanup = () => {
+    offSpy();
+    lensCtrl?.cleanup();
+  };
+}
+
+export function mountStudyNotesToc(page, activePath) {
+  cleanupTocDock();
+  const toc = document.getElementById("tocRail");
+  if (!toc || !activePath) return;
+  toc.classList.remove("hidden");
+
+  const sections = [
+    { id: "sec-sn-overview", label: `lp${activePath.index} overview`, icon: "compass" },
+    ...(activePath.modules || []).map((m) => ({
+      id: `sn-${m.module_id}`,
+      label: `${String(m.index).padStart(2, "0")}. ${m.title}`,
+      icon: "book-open",
+    })),
+    { id: "sec-sn-nice-to-know", label: "nice to know", icon: "info" },
+  ];
+
+  toc.innerHTML = `
+    <div class="toc-status-card">
+      <div class="toc-status-top">
+        <span class="toc-status-unit">lp${escapeHtml(String(activePath.index))} notes</span>
+        <span class="toc-status-pct" id="tocStatusPct">0%</span>
+      </div>
+      <div class="toc-status-part" id="tocStatusPart">${escapeHtml(sections[0].label)}</div>
+      <div class="toc-progress-track"><div class="toc-progress-fill" id="tocProgressFill" style="width:0%"></div></div>
+    </div>
+    <div class="toc-3d-stage" id="tocStage">
+      <div class="toc-title">on this page</div>
+      <a href="#module/${mod.id}/sec-master-checklist" class="toc-link toc-item-3d" data-toc-section="sec-master-checklist">
+        ${lucide("list-checks", 12)} <span class="toc-link-text">master checklist</span>
+      </a>
+      ${sections
+        .map(
+          (s) =>
+            `<a href="#study-notes/${escapeHtml(activePath.id)}/${escapeHtml(s.id)}" class="toc-link toc-item-3d" data-toc-section="${escapeHtml(s.id)}">
               ${lucide(s.icon, 12)} <span class="toc-link-text">${escapeHtml(s.label)}</span>
             </a>`
         )

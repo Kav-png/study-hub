@@ -22,9 +22,12 @@ import { wireSfxToggle } from "./features/celebration.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderGraphView } from "./views/graph.js";
 import { renderSkillsOverview } from "./views/skills.js";
+import { renderDeadlinesPage } from "./views/deadlines.js";
+import { renderCalendarPage } from "./views/calendar.js";
 import { renderUsagePage } from "./views/usage.js";
 import { renderObjectivePage } from "./views/objective.js";
 import { renderModulePage } from "./views/module.js";
+import { renderStudyNotesPage } from "./views/studyNotes.js";
 import { openSearchModal, wireSearchModal, openSettingsModal } from "./views/modals.js";
 
 function renderAll() {
@@ -33,11 +36,14 @@ function renderAll() {
   renderBreadcrumbs();
   const { view, id } = state.route;
   if (view === "dashboard") renderDashboard();
+  else if (view === "deadlines") renderDeadlinesPage();
+  else if (view === "calendar") renderCalendarPage();
   else if (view === "graph") renderGraphView();
   else if (view === "skills") renderSkillsOverview();
   else if (view === "usage") renderUsagePage();
   else if (view === "objective") renderObjectivePage(id);
   else if (view === "module") renderModulePage(id);
+  else if (view === "study-notes") renderStudyNotesPage(id, state.route.anchor);
 }
 
 function handleRouteChange() {
@@ -55,6 +61,9 @@ function handleRouteChange() {
     state.fcIndex = 0;
     state.fcFlipped = false;
     state.fcFilter = "all";
+    state.snFcIndex = 0;
+    state.snFcFlipped = false;
+    state.snFcModule = "all";
   }
 
   if (state.route.view === "objective") {
@@ -73,7 +82,7 @@ function handleRouteChange() {
 
   renderAll();
   const scroller = document.getElementById("contentLayout");
-  if (state.route.anchor) {
+  if (state.route.anchor && !(state.route.view === "study-notes" && state.route.anchor === "flashcards")) {
     requestAnimationFrame(() => {
       document.getElementById(state.route.anchor)?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
@@ -95,6 +104,19 @@ function wireGlobalShortcuts() {
       if (state.graphLinkFromId) {
         state.graphLinkFromId = null;
         document.getElementById("graphLinkBanner")?.classList.add("hidden");
+      }
+    } else if (
+      state.route.view === "study-notes" &&
+      document.getElementById("snFlashcardEl") &&
+      !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+    ) {
+      if (e.code === "Space") {
+        e.preventDefault();
+        document.getElementById("snFlashcardEl").click();
+      } else if (e.key === "ArrowRight") {
+        document.getElementById("snFcNextBtn")?.click();
+      } else if (e.key === "ArrowLeft") {
+        document.getElementById("snFcPrevBtn")?.click();
       }
     } else if (
       state.studioTab === "flashcards" &&
@@ -160,15 +182,17 @@ async function bootstrap() {
   wireGlobalShortcuts();
 
   try {
-    const [subject, curriculum, progress, config, usage] = await Promise.all([
+    const [subject, curriculum, studyNotes, progress, config, usage] = await Promise.all([
       api("/api/subject"),
       api("/api/curriculum"),
+      api("/api/study-notes").catch(() => ({ paths: [] })),
       api("/api/progress"),
       api("/api/config"),
       api("/api/usage"),
     ]);
     state.subject = subject;
     state.curriculum = curriculum;
+    state.studyNotes = studyNotes?.paths ? studyNotes : { paths: [] };
     state.progress = progress;
     state.config = config;
     state.usage = usage;

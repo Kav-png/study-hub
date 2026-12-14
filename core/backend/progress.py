@@ -15,7 +15,8 @@ _LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS: dict[Path, threading.Lock] = {}
 PROGRESS_DICT_KEYS = (
     "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
-    "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "notebooklm_links",
+    "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "unit_checklists", "checklist_quizzes",
+    "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
 )
 _RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
 
@@ -35,7 +36,7 @@ def _s(body: dict[str, Any], key: str, default: str = "") -> str:
 
 
 def default_progress() -> dict[str, Any]:
-    return {"updated_at": utc_now(), **{k: {} for k in PROGRESS_DICT_KEYS}, "custom_links": []}
+    return {"updated_at": utc_now(), **{k: {} for k in PROGRESS_DICT_KEYS}, "custom_links": [], "deadlines": []}
 
 
 def _read_unlocked(path: Path) -> dict[str, Any]:
@@ -99,45 +100,153 @@ def compute_decayed_score(
     return {"effective_score": eff, "base_score": base, "decay": decay, "days_since": round(days, 2), "stability_days": round(stab, 1), "state": st}
 
 
+def _round_half_up(val: float) -> int:
+    return int(math.floor(val + 0.5))
+
+
+def compute_bullet_retention(pt: dict[str, Any], now_dt: datetime | None = None) -> dict[str, Any]:
+    now = now_dt or datetime.now(timezone.utc)
+    status = str(pt.get("status") or "untested")
+    if status == "correct":
+        dec = compute_decayed_score(
+            100,
+            pt.get("last_recalled_at") or pt.get("last_tested_at"),
+            float(pt.get("stability_days") or 4.0),
+            now_dt=now,
+        )
+        return {**dec, "tested": True}
+    if status == "incorrect":
+        dt = _parse_utc(pt.get("last_tested_at") or pt.get("last_recalled_at"))
+        days = max(0.0, (now - dt).total_seconds() / 86400.0) if dt else 0.0
+        stab = round(max(1.5, min(60.0, float(pt.get("stability_days") or 2.5))), 1)
+        return {
+            "tested": True, "effective_score": 0, "base_score": 0, "decay": 0,
+            "days_since": round(days, 2), "stability_days": stab, "state": "incorrect",
+        }
+    return {
+        "tested": False, "effective_score": 0, "base_score": 0, "decay": 0,
+        "days_since": 0.0, "stability_days": 4.0, "state": "untested",
+    }
+
+
+def compute_checklist_stats(points: list[dict[str, Any]], now_dt: datetime | None = None) -> dict[str, Any]:
+    now = now_dt or datetime.now(timezone.utc)
+    total = len(points)
+    if total == 0:
+        return {
+            "total": 0, "covered_count": 0, "covered_pct": 0,
+            "correct_count": 0, "incorrect_count": 0, "untested_count": 0,
+            "decayed_count": 0, "fresh_count": 0,
+            "effective_score": None, "base_score": None, "decay": 0,
+            "days_since": 0.0, "stability_days": 4.0, "state": "unscored",
+        }
+    rets = [compute_bullet_retention(pt, now_dt=now) for pt in points]
+    correct_count = sum(1 for pt in points if pt.get("status") == "correct")
+    incorrect_count = sum(1 for pt in points if pt.get("status") == "incorrect")
+    untested_count = total - correct_count - incorrect_count
+    covered_count = correct_count + incorrect_count
+    covered_pct = _round_half_up((covered_count * 100.0) / total)
+    decayed_count = sum(1 for pt, r in zip(points, rets) if pt.get("status") == "correct" and r["decay"] >= 5)
+    fresh_count = correct_count - decayed_count
+
+    if covered_count == 0:
+        return {
+            "total": total, "covered_count": 0, "covered_pct": 0,
+            "correct_count": 0, "incorrect_count": 0, "untested_count": untested_count,
+            "decayed_count": 0, "fresh_count": 0,
+            "effective_score": None, "base_score": None, "decay": 0,
+            "days_since": 0.0, "stability_days": 4.0, "state": "unscored",
+        }
+
+    effective_score = max(0, min(100, _round_half_up(sum(int(r["effective_score"] or 0) for r in rets) / total)))
+    base_score = max(0, min(100, _round_half_up((correct_count * 100.0) / total)))
+    decay = max(0, base_score - effective_score)
+    tested_days = [r["days_since"] for r in rets if r["tested"]]
+    days_since = round(min(tested_days) if tested_days else 0.0, 2)
+    correct_stabs = [r["stability_days"] for pt, r in zip(points, rets) if pt.get("status") == "correct"]
+    stability_days = round(sum(correct_stabs) / len(correct_stabs), 1) if correct_stabs else 4.0
+    st = "fresh" if (decay == 0 and days_since <= 1.5) else "good" if decay <= 10 else "fading" if decay <= 22 else "due"
+    return {
+        "total": total, "covered_count": covered_count, "covered_pct": covered_pct,
+        "correct_count": correct_count, "incorrect_count": incorrect_count, "untested_count": untested_count,
+        "decayed_count": decayed_count, "fresh_count": fresh_count,
+        "effective_score": effective_score, "base_score": base_score, "decay": decay,
+        "days_since": days_since, "stability_days": stability_days, "state": st,
+    }
+
+
+def compute_unit_decayed_score(
+    unit_id: str, prog: dict[str, Any], now_dt: datetime | None = None
+) -> dict[str, Any]:
+    now = now_dt or datetime.now(timezone.utc)
+    cl = (prog.get("unit_checklists") or {}).get(unit_id) or {}
+    pts = cl.get("points") or []
+    if pts:
+        st = compute_checklist_stats(pts, now_dt=now)
+        if st["effective_score"] is not None:
+            return st
+    uq = (prog.get("unit_quizzes") or {}).get(unit_id)
+    if uq and isinstance(uq.get("latest_score"), (int, float)):
+        return compute_decayed_score(
+            uq.get("latest_score"),
+            uq.get("last_recalled_at") or uq.get("updated_at"),
+            float(uq.get("stability_days") or 4.0),
+            now_dt=now,
+        )
+    return compute_decayed_score(None, None, 4.0, now_dt=now)
+
+
 def compute_module_decayed_score(
     mod: dict[str, Any], prog: dict[str, Any], now_dt: datetime | None = None
 ) -> dict[str, Any]:
-    """50/50 combined module score (50% individual units avg + 50% end test; provisional when one half exists)."""
+    """50/50 combined module score (50% combined checklist / units avg + 50% end test; provisional when one half exists)."""
     now = now_dt or datetime.now(timezone.utc)
     assessments = prog.get("assessments") or {}
-    unit_quizzes = prog.get("unit_quizzes") or {}
+    unit_checklists = prog.get("unit_checklists") or {}
     a = assessments.get(mod["id"])
     end_dec = (
         compute_decayed_score(a.get("score"), a.get("last_recalled_at") or a.get("updated_at"), float(a.get("stability_days") or 4.0), now_dt=now)
         if (a and isinstance(a.get("score"), (int, float)))
         else compute_decayed_score(None, None, 4.0, now_dt=now)
     )
-    unit_decs = []
-    for u in (mod.get("units") or []):
-        uq = unit_quizzes.get(u["id"])
-        if uq and isinstance(uq.get("latest_score"), (int, float)):
-            ud = compute_decayed_score(uq.get("latest_score"), uq.get("last_recalled_at") or uq.get("updated_at"), float(uq.get("stability_days") or 4.0), now_dt=now)
+
+    combined_pts = [
+        pt
+        for u in (mod.get("units") or [])
+        for pt in ((unit_checklists.get(u["id"]) or {}).get("points") or [])
+    ]
+    cl_stats = compute_checklist_stats(combined_pts, now_dt=now) if combined_pts else None
+
+    if cl_stats and cl_stats["effective_score"] is not None:
+        has_units = True
+        units_eff = float(cl_stats["effective_score"])
+        units_base = float(cl_stats["base_score"])
+        units_min_days = float(cl_stats["days_since"])
+        units_avg_stab = float(cl_stats["stability_days"])
+    else:
+        unit_decs = []
+        for u in (mod.get("units") or []):
+            ud = compute_unit_decayed_score(u["id"], prog, now_dt=now)
             if ud["effective_score"] is not None:
                 unit_decs.append(ud)
+        has_units = len(unit_decs) > 0
+        units_eff = (sum(d["effective_score"] for d in unit_decs) / len(unit_decs)) if has_units else None
+        units_base = (sum(d["base_score"] for d in unit_decs) / len(unit_decs)) if has_units else None
+        units_min_days = min(d["days_since"] for d in unit_decs) if has_units else 0.0
+        units_avg_stab = (sum(d["stability_days"] for d in unit_decs) / len(unit_decs)) if has_units else 4.0
 
-    has_units = len(unit_decs) > 0
     has_end = end_dec["effective_score"] is not None
     if not has_units and not has_end:
         return end_dec
 
-    units_eff = (sum(d["effective_score"] for d in unit_decs) / len(unit_decs)) if has_units else None
-    units_base = (sum(d["base_score"] for d in unit_decs) / len(unit_decs)) if has_units else None
-    units_min_days = min(d["days_since"] for d in unit_decs) if has_units else 0.0
-    units_avg_stab = (sum(d["stability_days"] for d in unit_decs) / len(unit_decs)) if has_units else 4.0
-
     if has_units and has_end:
-        eff = int(round(0.5 * units_eff + 0.5 * end_dec["effective_score"]))
-        base = int(round(0.5 * units_base + 0.5 * end_dec["base_score"]))
+        eff = _round_half_up(0.5 * units_eff + 0.5 * end_dec["effective_score"])
+        base = _round_half_up(0.5 * units_base + 0.5 * end_dec["base_score"])
         days = min(end_dec["days_since"], units_min_days)
         stab = round((end_dec["stability_days"] + units_avg_stab) / 2.0, 1)
     elif has_units:
-        eff = int(round(units_eff))
-        base = int(round(units_base))
+        eff = _round_half_up(units_eff)
+        base = _round_half_up(units_base)
         days = units_min_days
         stab = round(units_avg_stab, 1)
     else:
@@ -369,6 +478,51 @@ def handle_notebooklm_link(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     )[0]
 
 
+def _apply_bullet_attempts_in_place(prog: dict[str, Any], attempts: list[dict[str, Any]], ts: str) -> dict[str, int]:
+    """Update unit_checklists point states (correct -> decay-tracked stability, incorrect -> flagged) from quiz attempts."""
+    checklists = prog.setdefault("unit_checklists", {})
+    summary = {"updated": 0, "right": 0, "wrong": 0}
+    for a in attempts:
+        pid = str(a.get("point_id") or "").strip()
+        if not pid:
+            continue
+        pref_uid = str(a.get("unit_id") or "").strip()
+        candidate_uids = [pref_uid] if (pref_uid and pref_uid in checklists) else list(checklists.keys())
+        hit = None
+        for uid in candidate_uids:
+            cl = checklists.get(uid) or {}
+            for pt in (cl.get("points") or []):
+                if pt.get("id") == pid:
+                    hit = pt
+                    break
+            if hit is not None:
+                break
+        if hit is None:
+            continue
+        is_ok = bool(a.get("is_correct"))
+        hit["last_tested_at"] = ts
+        if is_ok:
+            prev_stab = float(hit.get("stability_days") or 4.0)
+            prev_rec = hit.get("last_recalled_at")
+            hit["status"] = "correct"
+            hit["right_count"] = int(hit.get("right_count") or 0) + 1
+            hit["last_recalled_at"] = ts
+            hit["stability_days"] = (
+                next_stability_days({"last_recalled_at": prev_rec, "stability_days": prev_stab}, 100, strict=True)
+                if prev_rec
+                else 4.5
+            )
+            summary["right"] += 1
+        else:
+            prev_stab = float(hit.get("stability_days") or 4.0)
+            hit["status"] = "incorrect"
+            hit["wrong_count"] = int(hit.get("wrong_count") or 0) + 1
+            hit["stability_days"] = round(max(2.0, prev_stab * 0.6), 1)
+            summary["wrong"] += 1
+        summary["updated"] += 1
+    return summary
+
+
 def handle_unit_quiz_submit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     uid, attempts = _s(body, "unit_id"), body.get("attempts") or []
     default_target = int(ctx.manifest.get("pace_target_sec") or 90)
@@ -388,6 +542,8 @@ def handle_unit_quiz_submit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             cs[k], cs["avg_sec"], cs["attempts"] = int(cs.get(k, 0)) + 1, int(round(((cs.get("avg_sec", 0) * prev_n) + sec) / (prev_n + 1))), prev_n + 1
             cstats[tag] = cs
         ts = utc_now()
+        enriched = [{**a, "unit_id": a.get("unit_id") or uid} for a in attempts]
+        bullet_updates = _apply_bullet_attempts_in_place(p, enriched, ts)
         hist = [{
             "id": f"ua-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}", "type": "attempt", "ts": ts,
             "timed": timed, "target_sec": target_sec, **{k: scoring[k] for k in ("score", "accuracy_score", "pace_delta", "correct", "total", "avg_sec", "total_sec")},
@@ -400,9 +556,76 @@ def handle_unit_quiz_submit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         p["unit_quizzes"][uid] = uq
         if mid:
             _apply_recall_in_place(p, item_id=mid, kind="unit_quiz")
-        return uq
-    prog, uq = update_progress(ctx.progress_path, mutate)
-    return {"scoring": scoring, "unit_quiz": uq, "progress": prog}
+        cl_pts = ((p.get("unit_checklists") or {}).get(uid) or {}).get("points") or []
+        cl_stats = compute_checklist_stats(cl_pts) if cl_pts else None
+        return {"unit_quiz": uq, "bullet_updates": bullet_updates, "checklist_stats": cl_stats}
+    prog, res = update_progress(ctx.progress_path, mutate)
+    return {"scoring": scoring, "unit_quiz": res["unit_quiz"], "bullet_updates": res["bullet_updates"], "checklist_stats": res["checklist_stats"], "progress": prog}
+
+
+def handle_checklist_quiz_submit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    mid, attempts = _s(body, "module_id"), body.get("attempts") or []
+    default_target = int(ctx.manifest.get("pace_target_sec") or 90)
+    timed, target_sec = bool(body.get("timed", True)), max(20, min(300, int(body.get("target_sec") or default_target)))
+    if not mid or not attempts:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "module_id and attempts are required")
+    scoring = compute_pace_adjusted_score(attempts, timed=timed, target_sec=target_sec)
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        ts = utc_now()
+        bullet_updates = _apply_bullet_attempts_in_place(p, attempts, ts)
+        cq = dict(p["checklist_quizzes"].get(mid) or {})
+        hist = [{
+            "id": f"cqa-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+            "type": "attempt", "ts": ts, "timed": timed, "target_sec": target_sec,
+            "bullet_updates": bullet_updates,
+            **{k: scoring[k] for k in ("score", "accuracy_score", "pace_delta", "correct", "total", "avg_sec", "total_sec")},
+        }, *(cq.get("history") or [])][:40]
+        cq.update({"history": hist, "updated_at": ts, "latest_score": scoring["score"]})
+        p["checklist_quizzes"][mid] = cq
+        _apply_recall_in_place(p, item_id=mid, kind="unit_quiz")
+        return {"checklist_quiz": cq, "bullet_updates": bullet_updates}
+
+    prog, res = update_progress(ctx.progress_path, mutate)
+    return {"scoring": scoring, "checklist_quiz": res["checklist_quiz"], "bullet_updates": res["bullet_updates"], "progress": prog}
+
+
+def handle_checklist_quiz_clear(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    mid, qid, reset_mem = _s(body, "module_id"), _s(body, "question_id"), bool(body.get("reset_memory"))
+    if not mid:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "module_id is required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        cq = dict(p["checklist_quizzes"].get(mid) or {})
+        active, retired = list(cq.get("active_questions") or []), list(cq.get("retired_stems") or [])
+        retire = lambda q: retired.append(s) if (s := str(q.get("question") or "").strip()) and s not in retired else None
+        if qid:
+            cq.update({"active_questions": [q for q in active if q.get("id") != qid or (retire(q) and False)], "retired_stems": retired[-160:]})
+        else:
+            for q in active:
+                retire(q)
+            cq["active_questions"] = []
+            if reset_mem:
+                cq.update({"retired_stems": [], "history": []})
+                cq.pop("latest_score", None)
+                mod = next((m for m in (ctx.curriculum.get("modules") or []) if m.get("id") == mid), None)
+                for u in (mod or {}).get("units") or []:
+                    cl = (p.get("unit_checklists") or {}).get(u["id"])
+                    if cl and isinstance(cl.get("points"), list):
+                        for pt in cl["points"]:
+                            pt["status"] = "untested"
+                            pt["right_count"] = 0
+                            pt["wrong_count"] = 0
+                            pt.pop("last_tested_at", None)
+                            pt.pop("last_recalled_at", None)
+                            pt["stability_days"] = 4.0
+            else:
+                cq["retired_stems"] = retired[-160:]
+        p["checklist_quizzes"][mid] = cq
+        return cq
+
+    prog, cq = update_progress(ctx.progress_path, mutate)
+    return {"checklist_quiz": cq, "progress": prog}
 
 
 def handle_unit_quiz_clear(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -423,6 +646,15 @@ def handle_unit_quiz_clear(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
                 uq.update({"retired_stems": [], "concept_stats": {}, "history": []})
                 for k in ("latest_score", "latest_accuracy", "latest_avg_sec"):
                     uq.pop(k, None)
+                cl = (p.get("unit_checklists") or {}).get(uid)
+                if cl and isinstance(cl.get("points"), list):
+                    for pt in cl["points"]:
+                        pt["status"] = "untested"
+                        pt["right_count"] = 0
+                        pt["wrong_count"] = 0
+                        pt.pop("last_tested_at", None)
+                        pt.pop("last_recalled_at", None)
+                        pt["stability_days"] = 4.0
             else:
                 uq["retired_stems"] = retired[-120:]
         p["unit_quizzes"][uid] = uq
@@ -469,5 +701,54 @@ def handle_highlight_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             p["text_highlights"][module_id] = items
         else:
             p["text_highlights"].pop(module_id, None)
+    prog = update_progress(ctx.progress_path, mutate)[0]
+    return {"progress": prog}
+
+
+def handle_study_plan_save(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    plan = body.get("study_plan")
+    if not isinstance(plan, dict):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "study_plan object is required")
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        clean = {
+            "effective_pace": plan.get("effective_pace"),
+            "required_pace": plan.get("required_pace"),
+            "feasible": plan.get("feasible"),
+            "finish_date": str(plan.get("finish_date") or ""),
+            "exam_date": str(plan.get("exam_date") or "").strip(),
+            "daily_target": max(1, min(10, int(plan.get("daily_target") or 2))),
+            "days": [
+                {
+                    "date": str(d.get("date") or "").strip(),
+                    "module_ids": [str(m) for m in (d.get("module_ids") or []) if str(m).strip()],
+                    "note": str(d.get("note") or "").strip()[:140],
+                    "kind": str(d.get("kind") or ("study" if d.get("module_ids") else "review")),
+                }
+                for d in (plan.get("days") or []) if isinstance(d, dict) and d.get("date")
+            ],
+            "strategy": str(plan.get("strategy") or "").strip()[:300],
+            "updated_at": utc_now(),
+        }
+        p["study_plan"] = clean
+        return clean
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"study_plan": saved, "progress": prog}
+
+
+def handle_sync_import(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    incoming = body.get("progress")
+    if not isinstance(incoming, dict):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "progress object is required")
+    def mutate(p: dict[str, Any]) -> None:
+        base = default_progress()
+        for k in PROGRESS_DICT_KEYS:
+            if isinstance(incoming.get(k), dict):
+                p[k] = incoming[k]
+            elif k not in p:
+                p[k] = base[k]
+        if isinstance(incoming.get("custom_links"), list):
+            p["custom_links"] = incoming["custom_links"]
+        if isinstance(incoming.get("deadlines"), list):
+            p["deadlines"] = incoming["deadlines"]
     prog = update_progress(ctx.progress_path, mutate)[0]
     return {"progress": prog}

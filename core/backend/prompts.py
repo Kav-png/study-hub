@@ -175,9 +175,76 @@ def build_mcq_grader_prompt(subject: dict[str, Any] | None = None) -> str:
     )
 
 
+def extract_unit_text(unit: dict[str, Any], max_chars: int = 12000) -> str:
+    parts: list[str] = []
+    if raw := strip_html_tags(unit.get("html") or ""):
+        parts.append(raw)
+    for sec in (unit.get("sections") or []):
+        sec_t = str(sec.get("title") or "").strip()
+        sec_b = strip_html_tags(sec.get("html") or "")
+        if sec_t or sec_b:
+            parts.append(f"{sec_t}: {sec_b}".strip(": "))
+        for v in (sec.get("videos") or []):
+            if tr := str(v.get("transcript_text") or "").strip():
+                parts.append(tr[:2500])
+    for v in (unit.get("videos") or []):
+        if tr := str(v.get("transcript_text") or "").strip():
+            parts.append(tr[:2500])
+    combined = "\n\n".join(p for p in parts if p).strip()
+    if not combined:
+        combined = str(unit.get("search_text") or unit.get("title") or "").strip()
+    return combined[:max_chars]
+
+
+def build_unit_checklist_prompts(
+    curriculum: dict[str, Any], mod: dict[str, Any], unit: dict[str, Any], subject: dict[str, Any] | None = None
+) -> tuple[str, str]:
+    p = _persona(subject)
+    skills = module_linked_skills(curriculum, mod)
+    unit_text = extract_unit_text(unit, max_chars=12500)
+    sys_p = (
+        f"You are an {p['role']} decomposing a study unit into an EXHAUSTIVE, atomic learning-objective checklist.\n"
+        "Extract EVERY distinct testable fact, rule, syntax/CLI/API option, default, limit, architectural distinction, comparison, or edge case from the unit needed to answer exam questions.\n"
+        "RULES:\n"
+        "1. ATOMICITY: Each bullet point must test ONE clear concept or rule (1-2 crisp sentences max). Do not lump multiple unrelated rules into one bullet.\n"
+        "2. EXHAUSTIVENESS: Aim for 6 to 15 bullets depending on unit density so zero exam-relevant details are skipped.\n"
+        "3. NO FLUFF: Omit introductory filler or UI click instructions unless testable.\n"
+        "4. FORMATTING: Use backticks (`...`) for SQL, CLI commands, API names, or code; NEVER wrap SQL/code in LaTeX $...$ or \\(...\\). Reserve LaTeX strictly for mathematical formulas.\n\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"points": [{"text": "<atomic testable fact, rule, syntax, or comparison>", "objective": "<short aligned exam objective or subtopic tag>"}]}'
+    )
+    user_p = (
+        f"Module {mod['index']:02d}: {mod['title']}\nUnit {unit['index']}: {unit['title']}\n\n"
+        f"{_sec('Module Learning Objectives / Skills', skills[:14])}"
+        f"UNIT STUDY CONTENT:\n{unit_text}\n\n"
+        "Generate the exhaustive learning-objective checklist JSON now."
+    )
+    return sys_p, user_p
+
+
+def _format_target_points_block(target_points: list[dict[str, Any]]) -> str:
+    if not target_points:
+        return ""
+    lines = []
+    for pt in target_points:
+        reason = pt.get("priority_reason") or "untested"
+        u_tag = f"Unit {pt['unit_index']} ({pt.get('unit_title', '')})" if pt.get("unit_index") else ""
+        ret = pt.get("retention") or {}
+        if reason == "incorrect":
+            note = f"INCORRECT {pt.get('wrong_count', 1)}x — test from a fresh scenario angle"
+        elif reason == "decayed":
+            note = f"DECAYED (retention {ret.get('effective_score', 0)}%) — escalate to exam-hard multi-constraint scenario"
+        else:
+            note = "UNTESTED — cover this remaining point with an applied exam question"
+        lines.append(f"- [{pt['id']}] ({note}{f' · {u_tag}' if u_tag else ''}) {pt.get('text', '')}")
+    return "ASSIGNED TARGET CHECKLIST POINTS (generate EXACTLY 1 question per assigned point_id below, matching its exact point_id):\n" + "\n".join(lines) + "\n\n"
+
+
 def build_unit_mcq_prompts(
     curriculum: dict[str, Any], mod: dict[str, Any], unit: dict[str, Any],
-    count: int, prior_stems: list[str], concept_stats: dict[str, Any], subject: dict[str, Any] | None = None,
+    count: int, prior_stems: list[str], concept_stats: dict[str, Any],
+    subject: dict[str, Any] | None = None,
+    target_points: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     p = _persona(subject)
     tested = {k.lower() for k in concept_stats}
@@ -185,27 +252,67 @@ def build_unit_mcq_prompts(
     mastered = [f"{k} (got right {v.get('right', 0)}x — escalate to exam-hard)" for k, v in concept_stats.items() if int(v.get("right", 0)) > int(v.get("wrong", 0))]
     missed = [f"{k} (missed {v.get('wrong', 0)}x — re-test from a fresh angle)" for k, v in concept_stats.items() if int(v.get("wrong", 0)) > 0 and int(v.get("wrong", 0)) >= int(v.get("right", 0))]
     skills = module_linked_skills(curriculum, mod)
-    unit_text = strip_html_tags(unit.get("html") or "")[:9500] or unit.get("search_text") or unit["title"]
+    unit_text = extract_unit_text(unit, max_chars=9500)
 
     sys_p = (
         f"You are an {p['role']} item writer.\nGenerate {count} realistic {p['short']} multiple-choice questions grounded STRICTLY in the provided unit.\n\n"
         "STRICT GENERATION RULES:\n1. NO REPETITION: Never repeat, clone, or thinly rephrase any prior question stem or identical scenario listed below.\n"
-        "2. COVERAGE FIRST: Prioritize untested subtopics in this unit before revisiting previously tested concepts.\n"
-        "3. ADAPTIVE DIFFICULTY ESCALATION:\n"
-        f"   - For concepts already answered correctly (MASTERED): DO NOT ask basic recall. Escalate to 'exam-hard' — multi-constraint production scenarios, subtle edge cases ({p['distractor_hint']}), trade-offs, or debugging.\n"
-        "   - For concepts previously missed (MISSED): Write a fresh scenario from a different angle targeting the underlying misconception.\n"
-        f"   - For untested concepts: Write realistic 'applied' {p['short']} scenarios.\n"
-        "4. QUALITY: Exactly 4 plausible choices (A-D) of balanced length. Clear explanation covering why the right option wins AND why key distractors are wrong.\n\n"
-        'Return VALID JSON matching this exact schema:\n{"questions": [{"question": "<scenario or technical stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "difficulty": "foundation" | "applied" | "exam-hard", "concept_tag": "<specific concept/subtopic from this unit>", "explanation": "<concise explanation of right answer and distractor traps>"}]}'
+        "2. EXACT CHECKLIST ALIGNMENT: If ASSIGNED TARGET CHECKLIST POINTS are listed, write EXACTLY one question for each assigned `point_id`, testing that exact point.\n"
+        "3. ADAPTIVE DIFFICULTY:\n"
+        f"   - UNTESTED points -> realistic 'applied' {p['short']} scenario.\n"
+        "   - INCORRECT points -> fresh scenario from a different angle targeting the misconception.\n"
+        f"   - DECAYED / MASTERED points -> escalate to 'exam-hard' multi-constraint production scenarios, subtle edge cases ({p['distractor_hint']}), or debugging.\n"
+        "4. FORMATTING & QUALITY: Exactly 4 plausible choices (A-D) of balanced length. Use backticks (`...`) for SQL/CLI/API code; NEVER wrap SQL or code in LaTeX $...$ or \\(...\\). Clear explanation covering why the right option wins AND why key distractors are wrong.\n\n"
+        'Return VALID JSON matching this exact schema:\n{"questions": [{"point_id": "<exact assigned point_id or empty>", "question": "<scenario or technical stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "difficulty": "foundation" | "applied" | "exam-hard", "concept_tag": "<specific concept/subtopic from this unit>", "explanation": "<concise explanation of right answer and distractor traps>"}]}'
     )
+    target_block = _format_target_points_block(target_points or [])
     user_p = (
         f"Module: {mod['title']}\nUnit {unit['index']}: {unit['title']}\n\n"
-        f"{_sec('Untested Subtopics to Prioritize', untested)}"
-        f"{_sec('Previously Mastered Concepts (ESCALATE TO EXAM-HARD if revisiting)', mastered)}"
-        f"{_sec('Previously Missed Concepts (RE-TEST FROM FRESH ANGLE)', missed)}"
+        f"{target_block}"
+        f"{'' if target_points else _sec('Untested Subtopics to Prioritize', untested)}"
+        f"{'' if target_points else _sec('Previously Mastered Concepts (ESCALATE TO EXAM-HARD if revisiting)', mastered)}"
+        f"{'' if target_points else _sec('Previously Missed Concepts (RE-TEST FROM FRESH ANGLE)', missed)}"
         f"{_sec('Linked Target Skills', skills[:10])}"
-        f"{_sec('FORBIDDEN PRIOR STEMS (DO NOT REPEAT OR REPHRASE)', prior_stems[-35:])}"
+        f"{_sec('FORBIDDEN PRIOR STEMS (DO NOT REPEAT OR REPHRASE)', prior_stems[-40:])}"
         f"UNIT STUDY CONTENT:\n{unit_text}\n\nGenerate {count} distinct, non-repeating questions for this unit."
+    )
+    return sys_p, user_p
+
+
+def build_checklist_mcq_prompts(
+    curriculum: dict[str, Any], mod: dict[str, Any], target_points: list[dict[str, Any]],
+    prior_stems: list[str], subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    count = len(target_points)
+    skills = module_linked_skills(curriculum, mod)
+    unit_by_id = {u["id"]: u for u in (mod.get("units") or [])}
+    seen_uids: list[str] = []
+    for pt in target_points:
+        uid = str(pt.get("unit_id") or "")
+        if uid and uid not in seen_uids:
+            seen_uids.append(uid)
+    per_unit_cap = max(1400, int(13000 / max(1, len(seen_uids))))
+    excerpts = "\n\n".join(
+        f"### Unit {u['index']}: {u['title']}\n{extract_unit_text(u, max_chars=per_unit_cap)}"
+        for uid in seen_uids if (u := unit_by_id.get(uid))
+    )[:14500]
+
+    sys_p = (
+        f"You are an {p['role']} item writer.\nGenerate {count} realistic {p['short']} multiple-choice questions covering the assigned target checklist points across this module.\n\n"
+        "STRICT GENERATION RULES:\n"
+        "1. ONE QUESTION PER TARGET POINT: Produce EXACTLY one question for each assigned `point_id`, copying its exact `point_id` into the JSON output.\n"
+        "2. NO REPETITION: Never repeat, clone, or thinly rephrase any prior question stem listed below.\n"
+        f"3. ADAPTIVE DIFFICULTY: UNTESTED -> 'applied' scenario; INCORRECT -> fresh scenario targeting the misconception; DECAYED -> 'exam-hard' multi-constraint scenario testing {p['distractor_hint']}.\n"
+        "4. FORMATTING & QUALITY: Exactly 4 balanced choices (A-D). Use backticks (`...`) for SQL/CLI/API code; NEVER wrap SQL or code in LaTeX $...$ or \\(...\\). Explain why the right option wins and why distractors fail.\n\n"
+        'Return VALID JSON matching this exact schema:\n{"questions": [{"point_id": "<exact assigned point_id>", "question": "<scenario or technical stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "difficulty": "foundation" | "applied" | "exam-hard", "concept_tag": "<short concept tag>", "explanation": "<concise explanation of right answer and distractor traps>"}]}'
+    )
+    user_p = (
+        f"Module {mod['index']:02d}: {mod['title']}\n\n"
+        f"{_format_target_points_block(target_points)}"
+        f"{_sec('Linked Target Skills', skills[:12])}"
+        f"{_sec('FORBIDDEN PRIOR STEMS (DO NOT REPEAT OR REPHRASE)', prior_stems[-45:])}"
+        f"RELEVANT UNIT CONTENT:\n{excerpts}\n\nGenerate {count} distinct, non-repeating questions (one per assigned point_id)."
     )
     return sys_p, user_p
 
@@ -320,6 +427,7 @@ def build_video_note_prompts(mode: str, video_title: str, transcript_text: str, 
     base = (
         f"You are an {p['role']} distilling a single lecture video transcript into crisp study notes.\n"
         "Use valid LaTeX with balanced braces wrapped in \\(...\\) inline and $$...$$ display for all math.\n"
+        "NEVER wrap SQL, CLI commands, API names, or code snippets in LaTeX $...$ or \\(...\\); use backticks (`...`) for code/SQL and reserve LaTeX strictly for mathematical formulas.\n"
         "Stay grounded strictly in the transcript below.\n\n"
     )
     if mode == "summary":
@@ -354,6 +462,7 @@ def build_study_note_prompts(mode: str, scope: str, title: str, content_text: st
     base = (
         f"You are an {p['role']} distilling {scope_desc} into high-signal study notes.\n"
         "Use valid LaTeX with balanced braces wrapped in \\(...\\) inline and $$...$$ display for any math, or exact code/syntax tokens when technical.\n"
+        "NEVER wrap SQL, CLI commands, API names, or code snippets in LaTeX $...$ or \\(...\\); use backticks (`...`) for code/SQL and reserve LaTeX strictly for mathematical formulas.\n"
         "Stay grounded strictly in the source material below. Zero fluff.\n\n"
     )
     if mode == "summary":
@@ -374,7 +483,6 @@ def build_study_note_prompts(mode: str, scope: str, title: str, content_text: st
             "Create EXHAUSTIVE, high-density exam-readiness notes covering ALL important details from the source material.\n"
             "Do NOT summarize away or omit specifics: capture every concept, exact SQL/CLI/API syntax, parameter, option, privilege/permission, limit, default, comparison, trade-off, edge case, and rule needed to answer tricky exam questions.\n"
             "Keep prose zero-fluff (no filler transitions), but include as many sections and bullet points as necessary so nothing testable is left out.\n"
-            "NEVER wrap SQL, CLI commands, API names, or code snippets in LaTeX $...$ or \\(...\\); use backticks (`...`) for code/SQL and reserve LaTeX strictly for mathematical formulas.\n"
             'Return VALID JSON matching this exact schema:\n'
             '{"sections": [{"topic": "<2-6 word concept/topic name>", '
             '"what_it_is": "<1-2 crisp sentences defining exactly what it is, how it works, and when it is used>", '
@@ -421,6 +529,35 @@ def build_mindmap_prompts(
         + (f"Units:\n{unit_list}\n\n" if unit_list else "\n")
         + f"SOURCE CONTENT:\n{content_text}\n\n"
         + "Generate the mindmap JSON now."
+    )
+    return sys_p, user_p
+
+
+def build_reschedule_plan_prompts(
+    subject_title: str,
+    start_date: str,
+    exam_date: str,
+    daily_target: int,
+    remaining_modules: list[dict[str, Any]],
+    subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    mods_txt = "\n".join(
+        f"- {m['id']}: {m['title']} ({m['unread_units']}/{m['total_units']} units left)"
+        for m in remaining_modules
+    )
+    sys_p = (
+        f"You are an {p['role']} building a realistic, catch-up daily study schedule up to the exam date.\n"
+        f"Assign EVERY remaining module ID exactly once across dates from {start_date} up to {exam_date} (preferring ~{daily_target} modules/day, increasing slightly if few days remain so all modules finish by or before {exam_date}).\n"
+        "Group related modules on the same day when sensible. Keep notes concise and encouraging.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"strategy": "<1 crisp sentence explaining the adjusted pace>", '
+        '"days": [{"date": "YYYY-MM-DD", "module_ids": ["<mod-id>"], "note": "<3-7 word focus note>"}]}'
+    )
+    user_p = (
+        f"Subject: {subject_title}\nStart Date: {start_date}\nExam Date: {exam_date}\nTarget Pace: {daily_target} modules/day\n\n"
+        f"REMAINING MODULES:\n{mods_txt}\n\n"
+        "Generate the rescheduled study plan JSON now."
     )
     return sys_p, user_p
 

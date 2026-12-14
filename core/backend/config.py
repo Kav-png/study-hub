@@ -20,9 +20,37 @@ CONFIG_PATH = SHARED_DATA_DIR / "config.json"
 USAGE_PATH = SHARED_DATA_DIR / "usage.json"
 CONVERSATIONS_PATH = SHARED_DATA_DIR / "conversations.json"
 VERSION_PATH = REPO_DIR / "VERSION"
+DEFAULT_CLOUD_URL = os.environ.get("STUDY_HUB_CLOUD_URL", "").strip().rstrip("/")
+ASSETS_DIR = Path(os.environ["STUDY_HUB_ASSETS_DIR"]).expanduser() if os.environ.get("STUDY_HUB_ASSETS_DIR", "").strip() else None
+ASSETS_BASE_URL = os.environ.get("STUDY_HUB_ASSETS_BASE_URL", "").strip().rstrip("/")
+CLOUD_PLATFORM_ENV_VARS = (
+    "K_SERVICE",
+    "CLOUD_RUN_JOB",
+    "CLOUD_RUN_EXECUTION",
+    "FLY_APP_NAME",
+    "RAILWAY_ENVIRONMENT",
+    "RENDER",
+    "VERCEL",
+    "DYNO",
+    "AWS_EXECUTION_ENV",
+)
+_ENV_ALIASES = {
+    "local": "local",
+    "dev": "local",
+    "development": "local",
+    "staging": "staging",
+    "stage": "staging",
+    "preview": "staging",
+    "prod": "production",
+    "production": "production",
+    "cloud": "production",
+}
 
 
 def get_app_version() -> str:
+    env_ver = os.environ.get("STUDY_HUB_VERSION", "").strip().lstrip("v")
+    if env_ver:
+        return env_ver
     try:
         v = VERSION_PATH.read_text(encoding="utf-8").strip().lstrip("v")
         return v or "1.0.0"
@@ -30,8 +58,17 @@ def get_app_version() -> str:
         return "1.0.0"
 
 
+def get_env_name() -> str:
+    explicit = os.environ.get("STUDY_HUB_ENV", "").strip().lower()
+    if explicit:
+        return _ENV_ALIASES.get(explicit, explicit)
+    if any(os.environ.get(var, "").strip() for var in CLOUD_PLATFORM_ENV_VARS):
+        return "production"
+    return "local"
+
+
 def is_local_env() -> bool:
-    return not bool(os.environ.get("K_SERVICE", "").strip())
+    return get_env_name() == "local"
 
 
 def seed_file_if_missing(dest: Path, seed: Path) -> Path:
@@ -164,13 +201,24 @@ def atomic_write_json(path: Path, payload: Any, chmod_600: bool = False) -> None
 
 
 def load_config() -> dict[str, Any]:
-    cfg = {"api_key": "", "model": DEFAULT_MODEL}
+    env_cloud_url = os.environ.get("STUDY_HUB_CLOUD_URL", "").strip().rstrip("/")
+    cfg = {
+        "api_key": "",
+        "model": DEFAULT_MODEL,
+        "cloud_url": env_cloud_url or DEFAULT_CLOUD_URL,
+        "cloud_token": "",
+        "cloud_email": "",
+    }
     if CONFIG_PATH.exists():
         try:
             saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             cfg["api_key"] = str(saved.get("api_key") or "").strip()
             if (m := str(saved.get("model") or "").strip()) and MODEL_NAME_RE.match(m):
                 cfg["model"] = m
+            if cu := str(saved.get("cloud_url") or "").strip().rstrip("/"):
+                cfg["cloud_url"] = cu
+            cfg["cloud_token"] = str(saved.get("cloud_token") or "").strip()
+            cfg["cloud_email"] = str(saved.get("cloud_email") or "").strip()
         except (json.JSONDecodeError, OSError):
             pass
     return cfg
@@ -182,6 +230,12 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
         cfg["api_key"] = str(updates["api_key"] or "").strip()
     if "model" in updates and (m := str(updates["model"] or "").strip()) and MODEL_NAME_RE.match(m):
         cfg["model"] = m
+    if "cloud_url" in updates and (cu := str(updates["cloud_url"] or "").strip().rstrip("/")):
+        cfg["cloud_url"] = cu
+    if "cloud_token" in updates:
+        cfg["cloud_token"] = str(updates["cloud_token"] or "").strip()
+    if "cloud_email" in updates:
+        cfg["cloud_email"] = str(updates["cloud_email"] or "").strip()
     atomic_write_json(CONFIG_PATH, cfg, chmod_600=True)
     return cfg
 
@@ -304,5 +358,9 @@ def public_config_info(fetch_models: bool = False, refresh_models: bool = False)
         "live_models_fetched": bool(live_models),
         "version": get_app_version(),
         "is_local": is_local_env(),
-        "env": "local" if is_local_env() else "cloud",
+        "env": get_env_name(),
+        "cloud_url": cfg.get("cloud_url") or os.environ.get("STUDY_HUB_CLOUD_URL", "").strip().rstrip("/") or DEFAULT_CLOUD_URL,
+        "assets_base_url": ASSETS_BASE_URL,
+        "cloud_connected": bool(cfg.get("cloud_token")),
+        "cloud_email": cfg.get("cloud_email") or "",
     }

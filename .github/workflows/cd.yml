@@ -1,0 +1,127 @@
+name: Study Hub CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target deployment environment
+        required: true
+        default: production
+        type: choice
+        options:
+          - staging
+          - production
+
+concurrency:
+  group: cd-${{ inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Pre-Deploy Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: python3 -B scripts/validate.py
+      - run: python3 -B -m unittest discover -s tests -v
+
+  deploy:
+    name: Build & Canary Deploy (${{ inputs.environment || 'production' }})
+    runs-on: ubuntu-latest
+    needs: ci
+    environment: ${{ inputs.environment || 'production' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push immutable image
+        id: build
+        run: |
+          BASE_VER="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            IMAGE_TAG="${GITHUB_REF_NAME}"
+          else
+            IMAGE_TAG="v${BASE_VER}-${GITHUB_SHA::7}"
+          fi
+          REPO_URI="${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO || 'study-hub' }}/app"
+          docker build \
+            --build-arg STUDY_HUB_VERSION="${IMAGE_TAG}" \
+            -t "${REPO_URI}:${IMAGE_TAG}" \
+            -t "${REPO_URI}:latest" .
+          docker push "${REPO_URI}:${IMAGE_TAG}"
+          docker push "${REPO_URI}:latest"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_uri=${REPO_URI}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy canary revision (0% traffic)
+        id: canary
+        run: |
+          gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE || 'study-hub' }}" \
+            --image="${{ steps.build.outputs.image_uri }}" \
+            --no-traffic \
+            --tag=canary \
+            --region="${{ vars.GCP_REGION }}" \
+            --project="${{ vars.GCP_PROJECT }}" \
+            --quiet
+
+          CANARY_URL="$(gcloud run services describe "${{ vars.CLOUD_RUN_SERVICE || 'study-hub' }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --project="${{ vars.GCP_PROJECT }}" \
+            --format='value(status.traffic[tag=canary].url)' \
+            --quiet)"
+          echo "canary_url=${CANARY_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test canary revision
+        run: |
+          CANARY_URL="${{ steps.canary.outputs.canary_url }}"
+          if [[ -z "${CANARY_URL}" ]]; then
+            echo "Canary tag URL missing; aborting traffic promotion." >&2
+            exit 1
+          fi
+          for i in $(seq 1 10); do
+            if curl -fsS "${CANARY_URL}/api/health" | grep -q '"ok"'; then
+              echo "Canary healthy at ${CANARY_URL}"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Canary health check failed; previous healthy revision stays at 100%." >&2
+          exit 1
+
+      - name: Promote canary revision to 100% traffic
+        run: |
+          gcloud run services update-traffic "${{ vars.CLOUD_RUN_SERVICE || 'study-hub' }}" \
+            --to-latest \
+            --region="${{ vars.GCP_REGION }}" \
+            --project="${{ vars.GCP_PROJECT }}" \
+            --quiet
+          gcloud run services describe "${{ vars.CLOUD_RUN_SERVICE || 'study-hub' }}" \
+            --region="${{ vars.GCP_REGION }}" \
+            --project="${{ vars.GCP_PROJECT }}" \
+            --format='value(status.url,status.latestReadyRevisionName)' \
+            --quiet

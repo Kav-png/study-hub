@@ -1,11 +1,22 @@
-# Local secrets & personal runtime state (persisted on GCS in Cloud Run, never pushed to GitHub)
+# Local secrets & personal runtime state (persisted externally in production, never pushed to git)
 core/data/config.json
+core/data/gcal.json
 core/data/usage.json
 core/data/conversations.json
 subjects/*/data/progress.json
 
-# Caches & OS noise
+# Environment overrides, local Docker state & synced subject static media
+.env
+.env.local
+.env.*.local
+local-data/
+subjects/*/images/
+subjects/*/media/
+
+# Caches, test artifacts & OS noise
 __pycache__/
+.pytest_cache/
 *.pyc
 *.tmp
+*.log
 .DS_Store

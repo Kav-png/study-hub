@@ -1,0 +1,89 @@
+name: Study Hub CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-test:
+    name: Validate & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run static validation & schema checks
+        run: python3 -B scripts/validate.py
+
+      - name: Run zero-dep unit & JS parity tests
+        env:
+          STUDY_HUB_ENV: local
+          STUDY_HUB_DISABLE_DOTENV: "1"
+        run: python3 -B -m unittest discover -s tests -v
+
+  docker-smoke:
+    name: Container Build & Smoke Test
+    runs-on: ubuntu-latest
+    needs: validate-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build standalone Docker image
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSION_TAG="ci-${SHORT_SHA}"
+          docker build \
+            --build-arg STUDY_HUB_VERSION="${VERSION_TAG}" \
+            -t study-hub:ci .
+
+      - name: Start container with ephemeral data mount and smoke test
+        run: |
+          TMP_DATA="$(mktemp -d)"
+          chmod 777 "${TMP_DATA}"
+          docker run -d --name study-hub-smoke \
+            -p 127.0.0.1:18750:8080 \
+            -e STUDY_HUB_ENV=local \
+            -e STUDY_HUB_DATA_DIR=/mnt/study-data \
+            -v "${TMP_DATA}:/mnt/study-data" \
+            study-hub:ci
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18750/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          python3 -c "
+          import json, urllib.request
+          base = 'http://127.0.0.1:18750'
+          health = json.loads(urllib.request.urlopen(base + '/api/health').read())
+          assert health['ok'] is True, health
+          assert 'dp-750' in health['subjects'], health
+          for path in ('/', '/dp-750', '/api/subjects', '/api/dp-750/study-notes'):
+              r = urllib.request.urlopen(base + path)
+              assert r.status == 200, (path, r.status)
+          print('Docker smoke OK:', health)
+          "
+
+      - name: Cleanup smoke container
+        if: always()
+        run: |
+          docker logs study-hub-smoke || true
+          docker rm -f study-hub-smoke || true

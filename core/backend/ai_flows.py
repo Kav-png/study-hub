@@ -9,12 +9,13 @@ from typing import Any
 
 from core.backend.config import ApiError, get_model_cost_info, load_config, require_api_key, resolve_cheapest_model, utc_now
 from core.backend.gemini import call_gemini_api, call_gemini_json, load_conversations, upsert_conversation
-from core.backend.progress import _record_assessment_in_place, _s, load_progress, parse_feedback_payload, update_progress
+from core.backend.progress import _record_assessment_in_place, _s, compute_bullet_retention, load_progress, parse_feedback_payload, update_progress
 from core.backend.prompts import (
-    _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_explain_prompts,
-    build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt, build_mindmap_prompts,
-    build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts, build_study_note_prompts,
-    build_textbook_prompts, build_tutor_prompt, build_unit_mcq_prompts, build_video_note_prompts,
+    _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts,
+    build_explain_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
+    build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
+    build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
+    build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts,
     clean_str_list, gather_item_context, require_item, require_unit, strip_html_tags,
 )
 
@@ -142,36 +143,206 @@ def handle_grade_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"score": score, "correct": correct, "total": len(responses), "results": detailed, "assessment": entry, "progress": prog}
 
 
-def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+def select_priority_points(
+    pool: list[dict[str, Any]], count: int, focus: str = "auto", now_dt: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Select up to `count` checklist points prioritized by: Untested -> Incorrect -> Lowest-Retention Decayed."""
+    now = now_dt or datetime.now(timezone.utc)
+    untested: list[dict[str, Any]] = []
+    incorrect: list[dict[str, Any]] = []
+    correct_pool: list[dict[str, Any]] = []
+
+    for pt in pool:
+        ret = compute_bullet_retention(pt, now_dt=now)
+        enriched = {**pt, "retention": ret}
+        st = str(pt.get("status") or "untested")
+        if st == "incorrect":
+            incorrect.append({**enriched, "priority_reason": "incorrect"})
+        elif st == "correct":
+            correct_pool.append({**enriched, "priority_reason": "decayed"})
+        else:
+            untested.append({**enriched, "priority_reason": "untested"})
+
+    incorrect.sort(key=lambda x: (-int(x.get("wrong_count") or 0), str(x.get("last_tested_at") or "")))
+    correct_pool.sort(key=lambda x: (int(x["retention"].get("effective_score") or 0), str(x.get("last_recalled_at") or "")))
+
+    f = (focus or "auto").lower()
+    if f == "untested":
+        if not untested:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "no untested checklist points remaining — switch focus to auto or decayed.")
+        return untested[:count]
+    if f == "incorrect":
+        if not incorrect:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "no incorrect points right now — switch focus to auto or decayed.")
+        return incorrect[:count]
+    if f == "decayed":
+        if not correct_pool:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "no previously answered correct points to refresh yet — test untested points first.")
+        return correct_pool[:count]
+
+    ordered = [*untested, *incorrect, *correct_pool]
+    return ordered[:count]
+
+
+def _is_eligible_content_unit(u: dict[str, Any]) -> bool:
+    return not u.get("is_quiz") and not u.get("is_exercise") and str(u.get("title") or "").strip().lower() != "summary"
+
+
+def _generate_and_save_unit_checklist(
+    ctx: Any, api_key: str, mod: dict[str, Any], unit: dict[str, Any], *, force: bool = False
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    unit_id = unit["id"]
+    prog_now = load_progress(ctx.progress_path)
+    existing = (prog_now.get("unit_checklists") or {}).get(unit_id)
+    if existing and existing.get("points") and not force:
+        return existing, prog_now
+
+    sys_p, user_p = build_unit_checklist_prompts(ctx.curriculum, mod, unit, ctx.manifest)
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p, action="unit_checklist", subject=ctx.slug,
+        item_id=mod["id"], item_title=f"{mod['title']} · u{unit['index']} checklist"[:120],
+        temp=0.25, err="failed to generate unit learning-objective checklist",
+    )
+    raw_pts = parsed.get("points") or []
+    ts = utc_now()
+    points: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_pts, 1):
+        txt = _s(item, "text") if isinstance(item, dict) else str(item or "").strip()
+        if not txt:
+            continue
+        obj = _s(item, "objective") if isinstance(item, dict) else ""
+        points.append({
+            "id": f"pt-{unit_id}-{idx:02d}",
+            "index": len(points) + 1,
+            "text": txt[:420],
+            "objective": obj[:120] or unit["title"][:120],
+            "status": "untested",
+            "right_count": 0,
+            "wrong_count": 0,
+            "stability_days": 4.0,
+        })
+    if not points:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned an empty checklist — try again.")
+
+    entry = {
+        "unit_id": unit_id,
+        "module_id": mod["id"],
+        "unit_title": unit["title"],
+        "points": points,
+        "model": model,
+        "updated_at": ts,
+    }
+    prog_out = update_progress(ctx.progress_path, lambda p: p["unit_checklists"].__setitem__(unit_id, entry))[0]
+    return entry, prog_out
+
+
+def handle_unit_checklist(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
-    module_id, unit_id = _s(body, "module_id"), _s(body, "unit_id")
-    count, mode = max(2, min(8, int(body.get("count") or 5))), m if (m := _s(body, "mode", "replace").lower()) in ("replace", "append") else "replace"
+    module_id, unit_id, force = _s(body, "module_id"), _s(body, "unit_id"), bool(body.get("force", True))
     mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
+    entry, prog = _generate_and_save_unit_checklist(ctx, api_key, mod, unit, force=force)
+    return {"checklist": entry, "progress": prog}
 
-    uq_snap = dict(load_progress(ctx.progress_path)["unit_quizzes"].get(unit_id) or {})
-    prior = list(dict.fromkeys(
-        s for s in ([_s(q, "question") for q in (uq_snap.get("active_questions") or [])] + [s.strip() for s in (uq_snap.get("retired_stems") or [])] + [_s(q, "question") for q in (mod.get("quiz_questions") or [])]) if s
-    ))
-    sys_p, user_p = build_unit_mcq_prompts(ctx.curriculum, mod, unit, count, prior, dict(uq_snap.get("concept_stats") or {}), ctx.manifest)
-    parsed, model = _ask_json(api_key, sys_p, user_p, action="generate_unit_mcq", subject=ctx.slug, item_id=mod["id"], item_title=f"{mod['title']} · u{unit['index']} {unit['title']}", temp=0.5, err="failed to generate unit questions")
 
-    ts, batch_id = utc_now(), f"ub-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    seen, new_qs, skipped, diff_counts = list(prior), [], 0, {}
-    for idx, q in enumerate(parsed.get("questions") or [], 1):
+def handle_module_checklist(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    module_id, force = _s(body, "module_id"), bool(body.get("force", False))
+    mod = next((m for m in (ctx.curriculum.get("modules") or []) if m["id"] == module_id), None)
+    if not mod:
+        raise ApiError(HTTPStatus.NOT_FOUND, f"unknown module: {module_id}")
+    eligible = [u for u in (mod.get("units") or []) if _is_eligible_content_unit(u)]
+    if not eligible:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "no content units found in this module.")
+
+    built_units = 0
+    prog_out = load_progress(ctx.progress_path)
+    for u in eligible:
+        existing = (prog_out.get("unit_checklists") or {}).get(u["id"])
+        if existing and existing.get("points") and not force:
+            continue
+        _entry, prog_out = _generate_and_save_unit_checklist(ctx, api_key, mod, u, force=force)
+        built_units += 1
+
+    total_points = sum(len(((prog_out.get("unit_checklists") or {}).get(u["id"]) or {}).get("points") or []) for u in eligible)
+    return {"built_units": built_units, "eligible_units": len(eligible), "total_points": total_points, "progress": prog_out}
+
+
+def _parse_mcq_batch(
+    raw_questions: list[Any], target_points: list[dict[str, Any]], seen_stems: list[str],
+    default_unit_id: str, default_unit_title: str, default_unit_index: int | None,
+    id_prefix: str, batch_id: str, ts: str,
+) -> tuple[list[dict[str, Any]], int, dict[str, int]]:
+    pt_by_id = {pt["id"]: pt for pt in target_points}
+    new_qs: list[dict[str, Any]] = []
+    skipped = 0
+    diff_counts: dict[str, int] = {}
+
+    for idx, q in enumerate(raw_questions or [], 1):
         stem, choices = _s(q, "question"), clean_str_list(q.get("choices"))
         if not stem or len(choices) < 3:
             continue
-        if _is_near_duplicate(stem, seen):
-            skipped += 1; continue
-        seen.append(stem)
+        if _is_near_duplicate(stem, seen_stems):
+            skipped += 1
+            continue
+        seen_stems.append(stem)
+        pid = _s(q, "point_id")
+        matched_pt = pt_by_id.get(pid) or (target_points[idx - 1] if (idx - 1) < len(target_points) else None)
         diff = d if (d := _s(q, "difficulty", "applied").lower()) in ("foundation", "applied", "exam-hard") else "applied"
         diff_counts[diff] = diff_counts.get(diff, 0) + 1
         new_qs.append({
-            "id": f"umcq-{unit_id}-{batch_id}-{idx}", "question": stem, "choices": choices[:4],
+            "id": f"{id_prefix}-{batch_id}-{idx}",
+            "question": stem,
+            "choices": choices[:4],
             "correct_index": max(0, min(len(choices) - 1, int(q.get("correct_index") or 0))),
-            "difficulty": diff, "concept_tag": (_s(q, "concept_tag") or unit["title"])[:60],
-            "explanation": _s(q, "explanation"), "batch_id": batch_id, "created_at": ts,
+            "difficulty": diff,
+            "concept_tag": (_s(q, "concept_tag") or (matched_pt.get("objective") if matched_pt else "") or default_unit_title)[:60],
+            "point_id": matched_pt["id"] if matched_pt else "",
+            "point_text": matched_pt["text"] if matched_pt else "",
+            "priority_reason": matched_pt.get("priority_reason", "untested") if matched_pt else "untested",
+            "unit_id": (matched_pt.get("unit_id") if matched_pt else "") or default_unit_id,
+            "unit_index": (matched_pt.get("unit_index") if matched_pt else None) or default_unit_index,
+            "unit_title": (matched_pt.get("unit_title") if matched_pt else "") or default_unit_title,
+            "explanation": _s(q, "explanation"),
+            "batch_id": batch_id,
+            "created_at": ts,
         })
+    return new_qs, skipped, diff_counts
+
+
+def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    module_id, unit_id = _s(body, "module_id"), _s(body, "unit_id")
+    mode = m if (m := _s(body, "mode", "replace").lower()) in ("replace", "append") else "replace"
+    focus = f if (f := _s(body, "focus", "auto").lower()) in ("auto", "untested", "incorrect", "decayed") else "auto"
+    mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
+
+    checklist, prog_now = _generate_and_save_unit_checklist(ctx, api_key, mod, unit, force=False)
+    pts = [{**pt, "unit_id": unit_id, "unit_index": unit.get("index"), "unit_title": unit.get("title")} for pt in (checklist.get("points") or [])]
+
+    raw_count = body.get("count")
+    if str(raw_count or "").lower() == "all":
+        remaining = sum(1 for pt in pts if pt.get("status") in ("untested", "incorrect"))
+        count = max(2, min(12, remaining if remaining > 0 else len(pts)))
+    else:
+        count = max(1, min(12, int(raw_count or 5)))
+
+    target_points = select_priority_points(pts, count, focus=focus)
+    uq_snap = dict((prog_now.get("unit_quizzes") or {}).get(unit_id) or {})
+    prior = list(dict.fromkeys(
+        s for s in ([_s(q, "question") for q in (uq_snap.get("active_questions") or [])] + [s.strip() for s in (uq_snap.get("retired_stems") or [])] + [_s(q, "question") for q in (mod.get("quiz_questions") or [])]) if s
+    ))
+    sys_p, user_p = build_unit_mcq_prompts(
+        ctx.curriculum, mod, unit, len(target_points), prior,
+        dict(uq_snap.get("concept_stats") or {}), ctx.manifest, target_points=target_points,
+    )
+    parsed, model = _ask_json(api_key, sys_p, user_p, action="generate_unit_mcq", subject=ctx.slug, item_id=mod["id"], item_title=f"{mod['title']} · u{unit['index']} {unit['title']}", temp=0.45, err="failed to generate unit questions")
+
+    ts, batch_id = utc_now(), f"ub-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    seen = list(prior)
+    new_qs, skipped, diff_counts = _parse_mcq_batch(
+        parsed.get("questions") or [], target_points, seen, unit_id, unit.get("title", ""), unit.get("index"),
+        f"umcq-{unit_id}", batch_id, ts,
+    )
     if not new_qs:
         raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned only duplicate or invalid questions — try generating again.")
 
@@ -181,7 +352,7 @@ def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         if mode == "replace":
             retired.extend(s for old_q in active if (s := _s(old_q, "question")) and s not in retired)
         hist = [{
-            "id": batch_id, "type": "generated", "ts": ts, "model": model, "count": len(new_qs), "mode": mode,
+            "id": batch_id, "type": "generated", "ts": ts, "model": model, "count": len(new_qs), "mode": mode, "focus": focus,
             "difficulties": diff_counts, "skipped_duplicates": skipped, "concepts": list(dict.fromkeys(q["concept_tag"] for q in new_qs))[:6],
         }, *(uq.get("history") or [])][:40]
         uq.update({"active_questions": (new_qs if mode == "replace" else active + new_qs)[-30:], "retired_stems": retired[-120:], "concept_stats": dict(uq.get("concept_stats") or {}), "history": hist})
@@ -189,7 +360,76 @@ def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         return uq
 
     prog_out, uq_out = update_progress(ctx.progress_path, persist)
-    return {"added": new_qs, "skipped_duplicates": skipped, "unit_quiz": uq_out, "progress": prog_out}
+    return {"added": new_qs, "skipped_duplicates": skipped, "unit_quiz": uq_out, "checklist": checklist, "progress": prog_out}
+
+
+def handle_generate_checklist_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    module_id = _s(body, "module_id")
+    mode = m if (m := _s(body, "mode", "replace").lower()) in ("replace", "append") else "replace"
+    focus = f if (f := _s(body, "focus", "auto").lower()) in ("auto", "untested", "incorrect", "decayed") else "auto"
+    mod = next((m for m in (ctx.curriculum.get("modules") or []) if m["id"] == module_id), None)
+    if not mod:
+        raise ApiError(HTTPStatus.NOT_FOUND, f"unknown module: {module_id}")
+
+    prog_now = load_progress(ctx.progress_path)
+    checklists = prog_now.get("unit_checklists") or {}
+    pool: list[dict[str, Any]] = []
+    for u in (mod.get("units") or []):
+        cl = checklists.get(u["id"]) or {}
+        for pt in (cl.get("points") or []):
+            pool.append({**pt, "unit_id": u["id"], "unit_index": u.get("index"), "unit_title": u.get("title")})
+
+    if not pool:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "build unit checklists for this module first before generating combined questions.")
+
+    raw_count = body.get("count")
+    if str(raw_count or "").lower() == "all":
+        remaining = sum(1 for pt in pool if pt.get("status") in ("untested", "incorrect"))
+        count = max(3, min(15, remaining if remaining > 0 else len(pool)))
+    else:
+        count = max(2, min(15, int(raw_count or 6)))
+
+    target_points = select_priority_points(pool, count, focus=focus)
+    cq_snap = dict((prog_now.get("checklist_quizzes") or {}).get(module_id) or {})
+    prior = list(dict.fromkeys(
+        s for s in (
+            [_s(q, "question") for q in (cq_snap.get("active_questions") or [])]
+            + [s.strip() for s in (cq_snap.get("retired_stems") or [])]
+            + [_s(q, "question") for q in (mod.get("quiz_questions") or [])]
+        ) if s
+    ))
+
+    sys_p, user_p = build_checklist_mcq_prompts(ctx.curriculum, mod, target_points, prior, ctx.manifest)
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p, action="generate_checklist_mcq", subject=ctx.slug,
+        item_id=module_id, item_title=f"{mod['title']} · master checklist"[:120], temp=0.45,
+        err="failed to generate combined checklist questions",
+    )
+    ts, batch_id = utc_now(), f"cb-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    seen = list(prior)
+    new_qs, skipped, diff_counts = _parse_mcq_batch(
+        parsed.get("questions") or [], target_points, seen, "", mod["title"], None,
+        f"cmcq-{module_id}", batch_id, ts,
+    )
+    if not new_qs:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned only duplicate or invalid questions — try generating again.")
+
+    def persist(p: dict[str, Any]) -> dict[str, Any]:
+        cq = dict(p["checklist_quizzes"].get(module_id) or {})
+        active, retired = list(cq.get("active_questions") or []), list(cq.get("retired_stems") or [])
+        if mode == "replace":
+            retired.extend(s for old_q in active if (s := _s(old_q, "question")) and s not in retired)
+        hist = [{
+            "id": batch_id, "type": "generated", "ts": ts, "model": model, "count": len(new_qs), "mode": mode, "focus": focus,
+            "difficulties": diff_counts, "skipped_duplicates": skipped,
+        }, *(cq.get("history") or [])][:40]
+        cq.update({"active_questions": (new_qs if mode == "replace" else active + new_qs)[-35:], "retired_stems": retired[-160:], "history": hist})
+        p["checklist_quizzes"][module_id] = cq
+        return cq
+
+    prog_out, cq_out = update_progress(ctx.progress_path, persist)
+    return {"added": new_qs, "skipped_duplicates": skipped, "checklist_quiz": cq_out, "progress": prog_out}
 
 
 def handle_quick_learn(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -524,6 +764,83 @@ def handle_mindmap(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
 
     prog = update_progress(ctx.progress_path, persist_mindmap)[0]
     return {"mindmap": entry, "progress": prog}
+
+
+def handle_reschedule_plan(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    from datetime import date, timedelta
+    api_key, _ = require_api_key()
+    today_str = _s(body, "today") or date.today().isoformat()
+    exam_date_str = _s(body, "exam_date") or str(ctx.manifest.get("exam_date") or "").strip()
+    if not exam_date_str:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "exam_date is required")
+    daily_target = max(1, min(10, int(body.get("daily_target") or ctx.manifest.get("daily_target") or 2)))
+    delay_today = bool(body.get("delay_today"))
+
+    try:
+        today_dt = date.fromisoformat(today_str)
+        exam_dt = date.fromisoformat(exam_date_str)
+    except ValueError as exc:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "invalid date format (expected YYYY-MM-DD)") from exc
+
+    start_dt = today_dt + timedelta(days=1) if delay_today and today_dt < exam_dt else today_dt
+    prog_now = load_progress(ctx.progress_path)
+    read_units = prog_now.get("read_units") or {}
+
+    remaining: list[dict[str, Any]] = []
+    for mod in (ctx.curriculum.get("modules") or []):
+        units = mod.get("units") or []
+        unread = sum(1 for u in units if not read_units.get(u["id"]))
+        if unread > 0:
+            remaining.append({
+                "id": mod["id"],
+                "title": mod["title"],
+                "unread_units": unread,
+                "total_units": len(units),
+            })
+
+    if not remaining:
+        plan = {"exam_date": exam_date_str, "daily_target": daily_target, "days": [], "strategy": "all modules completed!", "updated_at": utc_now()}
+        prog = update_progress(ctx.progress_path, lambda p: p.__setitem__("study_plan", plan))[0]
+        return {"study_plan": plan, "progress": prog}
+
+    sys_p, user_p = build_reschedule_plan_prompts(
+        ctx.manifest.get("title", ctx.slug), start_dt.isoformat(), exam_dt.isoformat(), daily_target, remaining, ctx.manifest
+    )
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p, action="reschedule_plan", subject=ctx.slug,
+        item_id="study_plan", item_title="reschedule study plan", temp=0.25,
+        err="failed to reschedule study plan",
+    )
+
+    valid_ids = {m["id"] for m in remaining}
+    assigned: set[str] = set()
+    days_clean: list[dict[str, Any]] = []
+    for d in (parsed.get("days") or []):
+        if not isinstance(d, dict) or not _s(d, "date"):
+            continue
+        mids = [mid for mid in (d.get("module_ids") or []) if mid in valid_ids and mid not in assigned]
+        if mids:
+            assigned.update(mids)
+            days_clean.append({"date": _s(d, "date"), "module_ids": mids, "note": _s(d, "note")[:140]})
+
+    # Ensure every remaining module is scheduled even if Gemini missed one
+    leftover = [m["id"] for m in remaining if m["id"] not in assigned]
+    if leftover:
+        if not days_clean:
+            days_clean.append({"date": start_dt.isoformat(), "module_ids": [], "note": "catch-up"})
+        for idx, mid in enumerate(leftover):
+            days_clean[idx % len(days_clean)]["module_ids"].append(mid)
+
+    plan = {
+        "exam_date": exam_date_str,
+        "daily_target": daily_target,
+        "days": sorted(days_clean, key=lambda x: x["date"]),
+        "strategy": _s(parsed, "strategy")[:300],
+        "model": model,
+        "updated_at": utc_now(),
+    }
+    prog = update_progress(ctx.progress_path, lambda p: p.__setitem__("study_plan", plan))[0]
+    return {"study_plan": plan, "progress": prog}
 
 
 def handle_ask_selection(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:

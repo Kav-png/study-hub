@@ -15,6 +15,7 @@ import {
 } from "../components/ui.js";
 import { appHooks } from "../features/shell.js";
 import { wireNotebookLmTriggers } from "../features/notebooklm.js";
+import { renderMath } from "../math.js";
 
 export function renderDashboard() {
   const r = computeReadiness();
@@ -167,6 +168,18 @@ export function renderDashboard() {
       subtitle: `${sub.subtitle || "modular learning workspace"} — ${dCount} domains, ${oCount} objectives, ${mCount} modules, and an interactive knowledge graph.`,
     })}
 
+    <div class="inline-icon-row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+      ${
+        state.studyNotes?.paths?.length
+          ? `<a href="#study-notes" class="btn btn-sm btn-primary">${lucide("book-marked", 12)} <span>study notes &amp; flashcards</span></a>`
+          : ""
+      }
+      <button type="button" id="exportFullCoursePdfBtn" class="btn btn-sm" title="export all modules &amp; units as a single pdf for offline reading">
+        ${lucide("download", 12)} <span>download all ${escapeHtml(sub.short_name || state.slug)} pdf</span>
+      </button>
+      <a href="#deadlines" class="btn btn-sm btn-ghost">${lucide("clock", 12)} <span>deadlines</span></a>
+    </div>
+
     ${renderStatsStrip([
       {
         label: "weighted readiness",
@@ -278,4 +291,38 @@ export function renderDashboard() {
 
   document.getElementById("tocRail").classList.add("hidden");
   wireNotebookLmTriggers(page);
+
+  document.getElementById("exportFullCoursePdfBtn")?.addEventListener("click", () => {
+    document.getElementById("fullCoursePrintRoot")?.remove();
+    const root = document.createElement("div");
+    root.id = "fullCoursePrintRoot";
+    const modsHtml = (state.curriculum?.modules || [])
+      .map((m) => {
+        const unitsHtml = (m.units || [])
+          .filter((u) => !u.is_quiz)
+          .map((u) => {
+            const secHtml = u.sections?.length
+              ? u.sections
+                  .map((sec) => `${sec.title ? `<h3>${escapeHtml(sec.title)}</h3>` : ""}${sec.html ? `<div class="md-body">${sec.html}</div>` : ""}`)
+                  .join("")
+              : `<div class="md-body">${u.html || ""}</div>`;
+            return `<section class="unit-section"><div class="unit-header"><div><span class="unit-badge">unit ${u.index}</span><h2 class="unit-header-title">${escapeHtml(u.title)}</h2></div></div>${secHtml}</section>`;
+          })
+          .join("");
+        return `<article class="full-print-mod"><h1>${String(m.index).padStart(2, "0")}. ${escapeHtml(m.title)}</h1>${unitsHtml}</article>`;
+      })
+      .join("");
+    root.innerHTML = modsHtml;
+    document.body.appendChild(root);
+    renderMath(root);
+    document.body.classList.add("print-full-course");
+    const cleanup = () => {
+      document.body.classList.remove("print-full-course");
+      root.remove();
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    setTimeout(cleanup, 2000);
+  });
 }

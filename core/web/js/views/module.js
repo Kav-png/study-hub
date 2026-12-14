@@ -9,6 +9,7 @@ import { openLightbox } from "../components/modal.js";
 import { appHooks, navigate, renderSidebar } from "../features/shell.js";
 import { renderQuickLearnSheetHtml, wireQuickLearnInContainer } from "../features/quickLearn.js";
 import { renderUnitQuizHtml, wireAllUnitQuizzes } from "../features/unitQuiz.js";
+import { renderModuleChecklistHtml, wireModuleChecklist } from "../features/moduleChecklist.js";
 import { applyModuleTextHighlights, openHighlightsModal } from "../features/highlights.js";
 import { renderAssessmentStudioHtml, wireAssessmentStudio, wireNotesAutosave } from "../features/studio.js";
 import { celebrateCompletion } from "../features/celebration.js";
@@ -168,6 +169,7 @@ export function renderModulePage(modId) {
   const nextMod = idx < state.curriculum.modules.length - 1 ? state.curriculum.modules[idx + 1] : null;
 
   const videoMetaLookup = new Map();
+  const snPath = (state.studyNotes?.paths || []).find((p) => (p.modules || []).some((m) => m.module_id === mod.id));
   const page = document.getElementById("pageContainer");
   page.innerHTML = `
     ${renderPageHeader({ icon: mod.icon, title: `${String(mod.index).padStart(2, "0")}. ${mod.title}` })}
@@ -208,6 +210,13 @@ export function renderModulePage(modId) {
     ])}
 
     <div class="module-tools-bar" role="toolbar" aria-label="module study tools">
+      ${
+        snPath
+          ? `<a href="#study-notes/${escapeHtml(snPath.id)}/sn-${escapeHtml(mod.id)}" class="btn btn-sm btn-primary" title="open distilled must-know study notes, layman diagrams &amp; flashcards">
+              ${lucide("book-marked", 12)} <span>essential notes</span>
+            </a>`
+          : ""
+      }
       <button type="button" id="readTopicBtn" class="btn btn-sm" title="read this topic aloud with live boxed focus (free browser speech, no ai credits)">
         ${lucide("audio-lines", 12)} <span>read topic</span>
       </button>
@@ -224,6 +233,7 @@ export function renderModulePage(modId) {
       <button type="button" id="exportPdfBtn" class="btn btn-sm" title="save module as pdf for offline reading">
         ${lucide("download", 12)} <span>export pdf</span>
       </button>
+      <a href="#module/${mod.id}/sec-master-checklist" class="btn btn-sm" title="combined learning-objective checklist across all units">${lucide("list-checks", 12)} <span>master checklist</span></a>
       <a href="#module/${mod.id}/assessment-studio" class="btn btn-sm">${lucide("list-checks", 12)} mcqs & flashcards</a>
       <a href="#graph/${mod.id}" class="btn btn-sm">${lucide("share-2", 12)} open in graph</a>
     </div>
@@ -232,6 +242,7 @@ export function renderModulePage(modId) {
 
     <div data-ql-host="${mod.id}" data-ql-scope="module">${renderQuickLearnSheetHtml("module", mod.id, "")}</div>
     <div data-mm-host="${mod.id}">${renderMindmapPanelHtml(mod.id)}</div>
+    <div id="sec-master-checklist" data-mod-checklist-host="${mod.id}">${renderModuleChecklistHtml(mod)}</div>
 
     ${mod.units
       .map((u) => {
@@ -265,6 +276,9 @@ export function renderModulePage(modId) {
                     : ""
                 }
                 ${!u.is_quiz ? renderStudyToolsMenuHtml({ scope: "unit", targetId: u.id, moduleId: mod.id, includeTextbook: isContent }) : ""}
+                <button type="button" class="btn btn-sm btn-ghost" data-unit-pdf="${u.id}" title="save this unit as pdf for offline reading">
+                  ${lucide("download", 12)} <span>pdf</span>
+                </button>
                 ${u.url ? `<a href="${u.url}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">source ${lucide("external-link", 11)}</a>` : ""}
               </div>
             </div>
@@ -365,6 +379,23 @@ export function renderModulePage(modId) {
     });
   });
 
+  page.querySelectorAll("[data-unit-pdf]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const unitSec = btn.closest("section.unit-section");
+      if (!unitSec) return window.print();
+      document.body.classList.add("print-only-unit");
+      unitSec.classList.add("is-print-unit");
+      const cleanup = () => {
+        document.body.classList.remove("print-only-unit");
+        unitSec.classList.remove("is-print-unit");
+        window.removeEventListener("afterprint", cleanup);
+      };
+      window.addEventListener("afterprint", cleanup);
+      window.print();
+      setTimeout(cleanup, 1500);
+    });
+  });
+
   document.getElementById("markRereadBtn")?.addEventListener("click", async () => {
     await recordReread(mod.id);
     appHooks.renderAll();
@@ -389,7 +420,25 @@ export function renderModulePage(modId) {
   wireVideoStudyInContainer(page, videoMetaLookup);
   wireStudyNotesInContainer(page);
   wireNotebookLmTriggers(page);
-  wireAllUnitQuizzes(page, mod);
+  const refreshChecklistHost = () => {
+    const host = page.querySelector(`[data-mod-checklist-host="${CSS.escape(mod.id)}"]`);
+    if (!host) return;
+    host.innerHTML = renderModuleChecklistHtml(mod);
+    renderMath(host);
+    wireModuleChecklist(page, mod, { onUpdated: refreshUnitHosts });
+  };
+  const refreshUnitHosts = () => {
+    for (const u of mod.units) {
+      const h = page.querySelector(`[data-unit-quiz-host="${u.id}"]`);
+      if (h) {
+        h.innerHTML = renderUnitQuizHtml(mod, u);
+        renderMath(h);
+      }
+    }
+    wireAllUnitQuizzes(page, mod, { onChecklistUpdated: refreshChecklistHost });
+  };
+  wireModuleChecklist(page, mod, { onUpdated: refreshUnitHosts });
+  wireAllUnitQuizzes(page, mod, { onChecklistUpdated: refreshChecklistHost });
   wireMarkdownInteractions(page);
   wireNotesAutosave(mod.id);
   wireAssessmentStudio(mod.id, mod);

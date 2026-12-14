@@ -21,6 +21,30 @@ export function renderSearchResults(query) {
   const q = query.trim().toLowerCase();
   const results = [];
 
+  for (const p of state.studyNotes?.paths || []) {
+    if (!q || `${p.title} ${p.summary || ""}`.toLowerCase().includes(q)) {
+      results.push({
+        icon: "book-marked",
+        title: `lp${p.index}: ${p.title}`,
+        sub: "study notes · essential concepts & diagrams",
+        href: `#study-notes/${p.id}`,
+      });
+    }
+    if (q) {
+      for (const m of p.modules || []) {
+        for (const c of m.essential_concepts || []) {
+          if (`${c.topic || ""} ${c.layman || ""} ${(c.must_know || []).join(" ")}`.toLowerCase().includes(q)) {
+            results.push({
+              icon: "book-marked",
+              title: c.topic || m.title,
+              sub: `study note · ${m.title}`,
+              href: `#study-notes/${p.id}/sn-${m.module_id}`,
+            });
+          }
+        }
+      }
+    }
+  }
   for (const c of getConceptHubs()) {
     if (!q || c.label.includes(q)) {
       results.push({ icon: "share-2", title: `#${c.label}`, sub: "concept hub · open in graph", href: `#graph/${c.id}` });

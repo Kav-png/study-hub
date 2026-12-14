@@ -1,0 +1,80 @@
+# Declarative Cloud Run service template (replace <PLACEHOLDER> values before applying):
+#   gcloud run services replace deploy/service.yaml --region=<REGION> --project=<PROJECT_ID> --quiet
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: study-hub
+  labels:
+    app: study-hub
+    managed-by: declarative-template
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      containers:
+        - image: <REGION>-docker.pkg.dev/<PROJECT_ID>/study-hub/app:<IMAGE_TAG>
+          ports:
+            - name: http1
+              containerPort: 8080
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          env:
+            - name: STUDY_HUB_ENV
+              value: production
+            - name: STUDY_HUB_DATA_DIR
+              value: /mnt/study-data
+            - name: ALLOWED_EMAILS
+              value: "<ALLOWED_EMAIL>"
+            - name: GOOGLE_CLIENT_ID
+              value: "<GOOGLE_CLIENT_ID>"
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: study-hub-gemini-api-key
+                  key: latest
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: study-hub-session-secret
+                  key: latest
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: study-hub-google-client-secret
+                  key: latest
+            # Optional secret passcode gate (grant Secret Manager Secret Accessor before enabling)
+            # - name: ACCESS_CODE
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: study-hub-access-code
+            #       key: latest
+          volumeMounts:
+            - name: study-data
+              mountPath: /mnt/study-data
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            periodSeconds: 30
+      volumes:
+        - name: study-data
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            readOnly: false
+            volumeAttributes:
+              bucketName: <DATA_BUCKET>

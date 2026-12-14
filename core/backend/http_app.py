@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import gzip, json, mimetypes, urllib.parse
+import gzip, json, mimetypes, urllib.error, urllib.parse, urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
-from core.backend import ai_flows, auth, notebooklm, progress
+from core.backend import ai_flows, auth, gcal, notebooklm, planner, progress
 from core.backend.config import (
-    LAUNCHER_DIR, WEB_DIR, ApiError, get_app_version, is_local_env, public_config_info, save_config,
+    LAUNCHER_DIR, WEB_DIR, ApiError, get_app_version, get_env_name, is_local_env, load_config, public_config_info, save_config,
 )
 from core.backend.gemini import clear_usage_log, delete_conversation, load_conversations, summarize_usage
 from core.backend.registry import SubjectContext, SubjectRegistry
@@ -30,11 +30,25 @@ SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
     "/progress/flashcard-add": progress.handle_flashcard_add,
     "/progress/highlight-add": progress.handle_highlight_add,
     "/progress/highlight-delete": progress.handle_highlight_delete,
+    "/progress/study-plan": progress.handle_study_plan_save,
+    "/progress/sync-import": progress.handle_sync_import,
+    "/plan/rebuild": planner.handle_plan_rebuild,
+    "/plan/deadline-save": planner.handle_deadline_save,
+    "/plan/deadline-toggle": planner.handle_deadline_toggle,
+    "/plan/deadline-delete": planner.handle_deadline_delete,
+    "/cal/overview": gcal.overview,
+    "/cal/task-add": gcal.task_add,
+    "/cal/task-toggle": gcal.task_toggle,
+    "/cal/task-delete": gcal.task_delete,
+    "/cal/push-plan": gcal.push_plan,
+    "/cloud/sync": lambda ctx, b: _handle_cloud_sync(ctx, b),
     "/progress/link-add": progress.handle_link_add,
     "/progress/link-remove": progress.handle_link_remove,
     "/progress/notebooklm-link": progress.handle_notebooklm_link,
     "/progress/unit-quiz/submit": progress.handle_unit_quiz_submit,
     "/progress/unit-quiz/clear": progress.handle_unit_quiz_clear,
+    "/progress/checklist-quiz/submit": progress.handle_checklist_quiz_submit,
+    "/progress/checklist-quiz/clear": progress.handle_checklist_quiz_clear,
     "/progress/quick-learn/clear": lambda ctx, b: progress.handle_pop_key(ctx, "quick_learns", "target_id", b),
     "/progress/textbook/clear": lambda ctx, b: progress.handle_pop_key(ctx, "textbooks", "target_id", b),
     "/gemini/chat": ai_flows.handle_chat,
@@ -42,16 +56,71 @@ SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
     "/gemini/generate-practice": ai_flows.handle_generate_practice,
     "/gemini/grade-mcqs": ai_flows.handle_grade_mcqs,
     "/gemini/generate-unit-mcqs": ai_flows.handle_generate_unit_mcqs,
+    "/gemini/unit-checklist": ai_flows.handle_unit_checklist,
+    "/gemini/module-checklist": ai_flows.handle_module_checklist,
+    "/gemini/generate-checklist-mcqs": ai_flows.handle_generate_checklist_mcqs,
     "/gemini/quick-learn": ai_flows.handle_quick_learn,
     "/gemini/textbook": ai_flows.handle_textbook,
     "/gemini/video-note": ai_flows.handle_video_note,
     "/gemini/study-note": ai_flows.handle_study_note,
     "/gemini/mindmap": ai_flows.handle_mindmap,
+    "/gemini/reschedule-plan": ai_flows.handle_reschedule_plan,
     "/gemini/ask": ai_flows.handle_ask_selection,
     "/gemini/flashcard": ai_flows.handle_ai_flashcard,
     "/gemini/grade-proof": ai_flows.handle_grade_proof,
     "/gemini/explain": ai_flows.handle_explain,
 }
+
+
+def _cloud_request_json(url: str, token: str, *, method: str = "GET", body: dict[str, Any] | None = None) -> dict[str, Any]:
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    headers = {"Authorization": f"Bearer {token}"}
+    if data is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == HTTPStatus.UNAUTHORIZED:
+            save_config({"cloud_token": "", "cloud_email": ""})
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "cloud session expired — please sign in again.", {"needs_login": True}) from exc
+        raise ApiError(HTTPStatus.BAD_GATEWAY, f"cloud sync failed (HTTP {exc.code})") from exc
+    except urllib.error.URLError as exc:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, f"cannot reach google cloud ({exc.reason})") from exc
+
+
+def _handle_cloud_sync(ctx: SubjectContext, _body: dict[str, Any]) -> dict[str, Any]:
+    cfg = load_config()
+    cloud_url = str(cfg.get("cloud_url") or "").rstrip("/")
+    token = str(cfg.get("cloud_token") or "").strip()
+    if not cloud_url or not token:
+        raise ApiError(HTTPStatus.UNAUTHORIZED, "sign in to google cloud first.", {"needs_login": True})
+
+    cloud_prog = _cloud_request_json(f"{cloud_url}/api/{ctx.slug}/progress", token, method="GET")
+    local_prog = progress.load_progress(ctx.progress_path)
+
+    local_units = sum(1 for v in (local_prog.get("read_units") or {}).values() if v)
+    cloud_units = sum(1 for v in (cloud_prog.get("read_units") or {}).values() if v)
+
+    cloud_wins = cloud_units > local_units or (
+        cloud_units == local_units and str(cloud_prog.get("updated_at") or "") > str(local_prog.get("updated_at") or "")
+    )
+    if cloud_wins:
+        winner = "cloud"
+        final_prog = progress.handle_sync_import(ctx, {"progress": cloud_prog})["progress"]
+    else:
+        winner = "local"
+        _cloud_request_json(f"{cloud_url}/api/{ctx.slug}/progress/sync-import", token, method="POST", body={"progress": local_prog})
+        final_prog = local_prog
+
+    return {
+        "ok": True,
+        "winner": winner,
+        "local_units": local_units,
+        "cloud_units": cloud_units,
+        "progress": final_prog,
+    }
 
 
 class StudyHubHandler(BaseHTTPRequestHandler):
@@ -228,11 +297,19 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "authentication required", "login_url": "/auth/login"}, status=HTTPStatus.UNAUTHORIZED)
             return False
         next_q = urllib.parse.quote(self.path or "/", safe="/#?=&")
+        msg = (
+            "enter your secret access code or sign in with your owner google account."
+            if auth.access_code_enabled() and auth.google_oauth_enabled()
+            else "enter your secret access code to unlock this private workspace."
+            if auth.access_code_enabled()
+            else "this private workspace is locked to its owner's google account."
+        )
         body = auth.render_auth_page(
             title="sign in to study hub",
-            message="this private workspace is locked to its owner's google account.",
+            message=msg,
             cta_href=f"/auth/login?next={next_q}",
             cta_label="sign in with google",
+            next_path=self.path or "/",
         )
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -253,12 +330,26 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             return self._run_api(lambda: {
                 "ok": True,
                 "version": get_app_version(),
-                "env": "local" if is_local_env() else "cloud",
+                "env": get_env_name(),
                 "subjects": [c.slug for c in self.registry.list_contexts()],
             })
+        if path == "/api/cloud/callback":
+            tok = (qs.get("token") or [""])[0].strip()
+            email = (qs.get("email") or [""])[0].strip()
+            next_path = (qs.get("next") or ["/"])[0].strip() or "/"
+            if not next_path.startswith("/"):
+                next_path = "/"
+            if tok:
+                save_config({"cloud_token": tok, "cloud_email": email})
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", next_path)
+            self.end_headers()
+            return
         if auth.handle_auth_get(self, path, qs):
             return
         if not self._require_auth(path, is_get=True):
+            return
+        if path.startswith("/api/gcal/") and gcal.handle_gcal_get(self, path, qs):
             return
 
         # Global APIs
@@ -287,6 +378,8 @@ class StudyHubHandler(BaseHTTPRequestHandler):
                 return self._run_api(lambda: ctx.manifest)
             if rest == "/curriculum":
                 return self._run_api(lambda: ctx.curriculum)
+            if rest == "/study-notes":
+                return self._run_api(lambda: ctx.study_notes)
             if rest == "/progress":
                 return self._run_api(lambda: progress.load_progress(ctx.progress_path))
             if rest == "/notebooklm-pack":
@@ -340,6 +433,8 @@ class StudyHubHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
+        if auth.handle_auth_post(self, path):
+            return
         if not self._require_auth(path, is_get=False):
             return
         if path == "/api/subjects/create":
@@ -350,6 +445,10 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             return self._run_api(lambda: {"conversations": delete_conversation(str(self._read_json_body().get("id") or ""))})
         if path == "/api/gemini/test":
             return self._run_api(lambda: ai_flows.handle_test(self._read_json_body()))
+        if path == "/api/gcal/credentials":
+            return self._run_api(lambda: gcal.save_credentials(self._read_json_body()))
+        if path == "/api/gcal/disconnect":
+            return self._run_api(gcal.disconnect)
         if sub_api := self._parse_subject_api(path):
             ctx, rest = sub_api
             if handler := SUBJECT_POST_ROUTES.get(rest):
@@ -363,9 +462,16 @@ def run_server(host: str = "127.0.0.1", port: int = 8750, rebuild: bool = False)
     StudyHubHandler.registry = registry
     server = ThreadingHTTPServer((host, port), StudyHubHandler)
     slugs = ", ".join(f"/{c.slug}" for c in registry.list_contexts()) or "(none)"
-    auth_mode = f"ENABLED ({len(auth.allowed_emails())} allowed account(s))" if auth.is_auth_enabled() else "OFF (local mode)"
+    if auth.google_oauth_enabled() and auth.access_code_enabled():
+        auth_mode = f"Google OAuth ({len(auth.allowed_emails())}) + Access Code"
+    elif auth.google_oauth_enabled():
+        auth_mode = f"Google OAuth ({len(auth.allowed_emails())})"
+    elif auth.access_code_enabled():
+        auth_mode = "Access Code"
+    else:
+        auth_mode = "OFF (local mode)"
     print(f"Universal Study Hub running at http://{host}:{port}")
-    print(f"PS5 Launcher: http://{host}:{port}/  |  Workspaces: {slugs}  |  Google Auth: {auth_mode}")
+    print(f"PS5 Launcher: http://{host}:{port}/  |  Workspaces: {slugs}  |  Auth: {auth_mode}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

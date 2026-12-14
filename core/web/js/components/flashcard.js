@@ -4,8 +4,74 @@ import { state } from "../state.js";
 import { lucide } from "../icons.js";
 import { escapeHtml } from "./ui.js";
 
+export function formatInlineCode(raw) {
+  const spans = [];
+  let s = String(raw || "").replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = spans.length;
+    spans.push(`<code>${escapeHtml(code)}</code>`);
+    return `@@FC_CODE_${idx}@@`;
+  });
+  s = escapeHtml(s).replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+  return s.replace(/@@FC_CODE_(\d+)@@/g, (_, i) => spans[Number(i)] ?? "");
+}
+
+export function getPrecomputedFlashcardsForPath(pathId = null) {
+  const paths = state.studyNotes?.paths || [];
+  const cards = [];
+  for (const p of paths) {
+    if (pathId && p.id !== pathId) continue;
+    for (const m of p.modules || []) {
+      for (const c of m.flashcards || []) {
+        if (!c?.id) continue;
+        cards.push({
+          ...c,
+          module_id: m.module_id,
+          module_title: m.title,
+          module_index: m.index,
+          path_id: p.id,
+          path_index: p.index,
+          source: "essential",
+        });
+      }
+    }
+  }
+  return cards;
+}
+
+export function getPrecomputedFlashcardsForItem(itemId) {
+  if (!itemId) return [];
+  const paths = state.studyNotes?.paths || [];
+  const cards = [];
+  for (const p of paths) {
+    for (const m of p.modules || []) {
+      const matchesMod = m.module_id === itemId;
+      const matchesObj = Array.isArray(m.objective_ids) && m.objective_ids.includes(itemId);
+      if (!matchesMod && !matchesObj) continue;
+      for (const c of m.flashcards || []) {
+        if (!c?.id) continue;
+        cards.push({
+          ...c,
+          module_id: m.module_id,
+          module_title: m.title,
+          module_index: m.index,
+          path_id: p.id,
+          path_index: p.index,
+          source: "essential",
+        });
+      }
+    }
+  }
+  return cards;
+}
+
 export function getFlashcardsForItem(itemId, item) {
-  let cards = [...(state.progress.custom_flashcards?.[itemId] || [])];
+  const seen = new Set();
+  let cards = [];
+  for (const c of [...(state.progress.custom_flashcards?.[itemId] || []), ...getPrecomputedFlashcardsForItem(itemId)]) {
+    if (!c?.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    cards.push(c);
+  }
   const order = state.fcShuffleOrder[itemId];
   if (order && order.length) {
     const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
@@ -38,7 +104,7 @@ export function renderFlipCard({
             <span class="score-pill ${statusCls}">${escapeHtml(statusText)}</span>
           </div>
           <div class="fc-face-body">
-            <div class="fc-front-text">${escapeHtml(card.front)}</div>
+            <div class="fc-front-text">${formatInlineCode(card.front)}</div>
           </div>
           <div class="fc-face-foot">${lucide("eye", 12)} click to flip</div>
         </div>
@@ -49,7 +115,7 @@ export function renderFlipCard({
             <span class="weight-tag">${escapeHtml(counterLabel || card.tag || "")}</span>
           </div>
           <div class="fc-face-body">
-            <div class="fc-back-text">${escapeHtml(card.back)}</div>
+            <div class="fc-back-text">${formatInlineCode(card.back)}</div>
           </div>
           <div class="fc-face-foot">rate your recall below</div>
         </div>

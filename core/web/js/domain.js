@@ -45,7 +45,110 @@ export function getAssessmentDecay(itemId) {
   return computeDecay(a.score, a.last_recalled_at || a.updated_at, a.stability_days || 4.0);
 }
 
+export function computeBulletRetention(pt) {
+  const status = String(pt?.status || "untested");
+  if (status === "correct") {
+    const dec = computeDecay(100, pt.last_recalled_at || pt.last_tested_at, pt.stability_days || 4.0);
+    return { ...dec, tested: true };
+  }
+  if (status === "incorrect") {
+    let days = 0;
+    const rawTs = pt.last_tested_at || pt.last_recalled_at;
+    if (rawTs) {
+      const t = Date.parse(rawTs);
+      if (!Number.isNaN(t)) days = Math.max(0, (Date.now() - t) / 86400000);
+    }
+    const stab = Math.round(Math.max(1.5, Math.min(60, Number(pt.stability_days || 2.5))) * 10) / 10;
+    return { tested: true, effective: 0, base: 0, decay: 0, daysSince: days, stability: stab, state: "incorrect" };
+  }
+  return { tested: false, effective: 0, base: 0, decay: 0, daysSince: 0, stability: 4.0, state: "untested" };
+}
+
+export function computeChecklistStats(points = []) {
+  const list = Array.isArray(points) ? points : [];
+  const total = list.length;
+  if (!total) {
+    return {
+      total: 0, coveredCount: 0, coveredPct: 0,
+      correctCount: 0, incorrectCount: 0, untestedCount: 0,
+      decayedCount: 0, freshCount: 0,
+      effective: null, base: null, decay: 0, daysSince: 0, stability: 4.0, state: "unscored",
+    };
+  }
+  const rets = list.map((pt) => computeBulletRetention(pt));
+  const correctCount = list.filter((pt) => pt.status === "correct").length;
+  const incorrectCount = list.filter((pt) => pt.status === "incorrect").length;
+  const untestedCount = total - correctCount - incorrectCount;
+  const coveredCount = correctCount + incorrectCount;
+  const coveredPct = Math.round((coveredCount * 100) / total);
+  const decayedCount = list.filter((pt, i) => pt.status === "correct" && rets[i].decay >= 5).length;
+  const freshCount = correctCount - decayedCount;
+
+  if (coveredCount === 0) {
+    return {
+      total, coveredCount: 0, coveredPct: 0,
+      correctCount: 0, incorrectCount: 0, untestedCount,
+      decayedCount: 0, freshCount: 0,
+      effective: null, base: null, decay: 0, daysSince: 0, stability: 4.0, state: "unscored",
+    };
+  }
+
+  const effective = Math.max(0, Math.min(100, Math.round(rets.reduce((s, r) => s + (r.effective || 0), 0) / total)));
+  const base = Math.max(0, Math.min(100, Math.round((correctCount * 100) / total)));
+  const decay = Math.max(0, base - effective);
+  const testedDays = rets.filter((r) => r.tested).map((r) => r.daysSince);
+  const daysSince = testedDays.length ? Math.min(...testedDays) : 0;
+  const correctStabs = list.map((pt, i) => (pt.status === "correct" ? rets[i].stability : null)).filter((v) => v !== null);
+  const stability = correctStabs.length
+    ? Math.round((correctStabs.reduce((a, b) => a + b, 0) / correctStabs.length) * 10) / 10
+    : 4.0;
+  const st = decay === 0 && daysSince <= 1.5 ? "fresh" : decay <= 10 ? "good" : decay <= 22 ? "fading" : "due";
+  return {
+    total, coveredCount, coveredPct,
+    correctCount, incorrectCount, untestedCount,
+    decayedCount, freshCount,
+    effective, base, decay, daysSince, stability, state: st,
+  };
+}
+
+export function getUnitChecklistStats(unitId) {
+  const pts = state.progress?.unit_checklists?.[unitId]?.points || [];
+  return computeChecklistStats(pts);
+}
+
+export function getModuleChecklistData(mod) {
+  if (!mod) return { points: [], stats: computeChecklistStats([]), unitsBuilt: 0, eligibleUnits: 0 };
+  const checklists = state.progress?.unit_checklists || {};
+  const eligible = (mod.units || []).filter((u) => !u.is_quiz && !u.is_exercise && (u.title || "").toLowerCase() !== "summary");
+  let unitsBuilt = 0;
+  const points = [];
+  for (const u of mod.units || []) {
+    const cl = checklists[u.id];
+    const pts = cl?.points || [];
+    if (pts.length) {
+      if (eligible.some((eu) => eu.id === u.id)) unitsBuilt += 1;
+      for (const pt of pts) {
+        points.push({
+          ...pt,
+          unit_id: u.id,
+          unit_index: u.index,
+          unit_title: u.title,
+          retention: computeBulletRetention(pt),
+        });
+      }
+    }
+  }
+  return {
+    points,
+    stats: computeChecklistStats(points),
+    unitsBuilt,
+    eligibleUnits: eligible.length,
+  };
+}
+
 export function getUnitDecay(unitId) {
+  const clStats = getUnitChecklistStats(unitId);
+  if (typeof clStats.effective === "number") return clStats;
   const uq = state.progress?.unit_quizzes?.[unitId];
   if (!uq || typeof uq.latest_score !== "number") return computeDecay(null, null, 4.0);
   return computeDecay(uq.latest_score, uq.last_recalled_at || uq.updated_at, uq.stability_days || 4.0);
@@ -57,16 +160,35 @@ export function getItemDecay(itemId) {
   if (!mod || !Array.isArray(mod.units) || !mod.units.length) return endDec;
 
   const eligibleUnits = mod.units.filter((u) => !u.is_quiz && !u.is_exercise && (u.title || "").toLowerCase() !== "summary");
-  const scoredUnitDecs = mod.units.map((u) => getUnitDecay(u.id)).filter((d) => typeof d.effective === "number");
+  const clData = getModuleChecklistData(mod);
+  const clStats = clData.stats;
+  const hasChecklistScore = typeof clStats.effective === "number";
 
-  const hasUnits = scoredUnitDecs.length > 0;
+  const scoredUnitDecs = mod.units.map((u) => getUnitDecay(u.id)).filter((d) => typeof d.effective === "number");
+  const hasUnits = hasChecklistScore || scoredUnitDecs.length > 0;
   const hasEnd = typeof endDec.effective === "number";
   if (!hasUnits && !hasEnd) return endDec;
 
-  const unitsEffAvg = hasUnits ? scoredUnitDecs.reduce((s, d) => s + d.effective, 0) / scoredUnitDecs.length : null;
-  const unitsBaseAvg = hasUnits ? scoredUnitDecs.reduce((s, d) => s + d.base, 0) / scoredUnitDecs.length : null;
-  const unitsMinDays = hasUnits ? Math.min(...scoredUnitDecs.map((d) => d.daysSince)) : 0;
-  const unitsAvgStab = hasUnits ? scoredUnitDecs.reduce((s, d) => s + d.stability, 0) / scoredUnitDecs.length : 4.0;
+  const unitsEffAvg = hasChecklistScore
+    ? clStats.effective
+    : hasUnits
+    ? scoredUnitDecs.reduce((s, d) => s + d.effective, 0) / scoredUnitDecs.length
+    : null;
+  const unitsBaseAvg = hasChecklistScore
+    ? clStats.base
+    : hasUnits
+    ? scoredUnitDecs.reduce((s, d) => s + d.base, 0) / scoredUnitDecs.length
+    : null;
+  const unitsMinDays = hasChecklistScore
+    ? clStats.daysSince
+    : hasUnits
+    ? Math.min(...scoredUnitDecs.map((d) => d.daysSince))
+    : 0;
+  const unitsAvgStab = hasChecklistScore
+    ? clStats.stability
+    : hasUnits
+    ? scoredUnitDecs.reduce((s, d) => s + d.stability, 0) / scoredUnitDecs.length
+    : 4.0;
 
   let effective, base, daysSince, stability;
   if (hasUnits && hasEnd) {
@@ -99,6 +221,9 @@ export function getItemDecay(itemId) {
       units: hasUnits ? Math.round(unitsEffAvg) : null,
       unitsScored: scoredUnitDecs.length,
       unitsTotal: Math.max(eligibleUnits.length, scoredUnitDecs.length),
+      checklistCoveredPct: clStats.total ? clStats.coveredPct : null,
+      checklistCovered: clStats.coveredCount,
+      checklistTotal: clStats.total,
       endTest: hasEnd ? endDec.effective : null,
       combined: hasUnits && hasEnd,
     },
@@ -131,10 +256,15 @@ export function decayPillHtml(dec) {
 export function scoreBreakdownBadgeHtml(dec) {
   const bd = dec?.breakdown;
   if (!bd) return "";
-  const uTxt = bd.units !== null ? `units ${bd.units}` : "units —";
+  const uTxt =
+    bd.checklistTotal > 0 && bd.units !== null
+      ? `checklist ${bd.units} (${bd.checklistCoveredPct}% cov)`
+      : bd.units !== null
+      ? `units ${bd.units}`
+      : "units —";
   const eTxt = bd.endTest !== null ? `end test ${bd.endTest}` : "end test —";
   const prefix = bd.combined ? "50/50" : "provisional";
-  return `<span class="score-breakdown-tag" title="module score is 50% individual units avg + 50% end-of-module test">${prefix} · ${uTxt} · ${eTxt}</span>`;
+  return `<span class="score-breakdown-tag" title="module score is 50% checklist/units avg + 50% end-of-module test">${prefix} · ${uTxt} · ${eTxt}</span>`;
 }
 
 export function decayStatusBadgeHtml(dec) {

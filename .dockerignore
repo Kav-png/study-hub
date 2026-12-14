@@ -1,0 +1,25 @@
+# Git, CI, agent skills & test files
+.git/
+.github/
+.agents/
+tests/
+local-data/
+
+# Local secrets, env overrides & personal runtime state
+.env
+.env.*
+!.env.example
+core/data/config.json
+core/data/gcal.json
+core/data/usage.json
+core/data/conversations.json
+subjects/*/data/progress.json
+
+# Caches, logs & OS artifacts
+__pycache__/
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+**/*.tmp
+**/*.log
+**/.DS_Store

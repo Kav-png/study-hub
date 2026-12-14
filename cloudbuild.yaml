@@ -1,11 +1,42 @@
+# Parameterized Cloud Build pipeline executed from the standalone study-hub/ root.
+substitutions:
+  _REGION: us-central1
+  _REPO: study-hub
+  _IMAGE_NAME: app
+  _IMAGE_TAG: latest
+
 steps:
+  - name: 'node:20-slim'
+    id: js-syntax
+    entrypoint: bash
+    args:
+      - '-c'
+      - 'find core/web/js launcher -name "*.js" -exec node --check {} +'
+
+  - name: 'python:3.12-slim'
+    id: validate-and-test
+    entrypoint: bash
+    env:
+      - 'STUDY_HUB_ENV=local'
+      - 'STUDY_HUB_DISABLE_DOTENV=1'
+    args:
+      - '-c'
+      - 'python3 -B scripts/validate.py --skip-node && python3 -B -m unittest discover -s tests -v'
+
   - name: 'gcr.io/cloud-builders/docker'
+    id: build-image
     args:
       - 'build'
       - '-f'
-      - 'study-hub/Dockerfile'
+      - 'Dockerfile'
+      - '--build-arg'
+      - 'STUDY_HUB_VERSION=${_IMAGE_TAG}'
       - '-t'
-      - 'us-central1-docker.pkg.dev/$PROJECT_ID/study-hub/app:latest'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_IMAGE_NAME}:${_IMAGE_TAG}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_IMAGE_NAME}:latest'
       - '.'
+
 images:
-  - 'us-central1-docker.pkg.dev/$PROJECT_ID/study-hub/app:latest'
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_IMAGE_NAME}:${_IMAGE_TAG}'
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_IMAGE_NAME}:latest'

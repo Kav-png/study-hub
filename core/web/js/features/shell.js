@@ -20,8 +20,9 @@ export function registerAppHooks(hooks) {
 export function parseHash() {
   const parts = (location.hash || "#dashboard").replace(/^#/, "").split("/").filter(Boolean);
   const view = parts[0] || "dashboard";
-  if (["dashboard", "skills", "usage"].includes(view)) return { view, id: null, anchor: null };
+  if (["dashboard", "skills", "deadlines", "calendar", "usage"].includes(view)) return { view, id: null, anchor: null };
   if (view === "graph") return { view: "graph", id: parts[1] || null, anchor: null };
+  if (view === "study-notes") return { view, id: parts[1] || null, anchor: parts[2] || null };
   if ((view === "objective" || view === "module") && parts[1]) {
     return { view, id: parts[1], anchor: parts[2] || null };
   }
@@ -44,6 +45,12 @@ export function renderTopbarConfig() {
       ? `gemini (${(state.config.model || "").replace("gemini-", "")})`
       : "connect gemini";
   }
+  const syncBtn = document.getElementById("cloudSyncBtn");
+  const syncLbl = document.getElementById("cloudSyncLabel");
+  if (syncBtn && syncLbl) {
+    syncBtn.classList.toggle("hidden", !state.config?.is_local);
+    syncLbl.textContent = state.config?.cloud_connected ? "sync progress" : "connect & sync";
+  }
 }
 
 export function renderSidebar() {
@@ -63,8 +70,19 @@ export function renderSidebar() {
   const usageCost = state.usage?.totals?.cost_usd || 0;
   const usageReqs = state.usage?.totals?.requests || 0;
 
+  const studyPaths = state.studyNotes?.paths || [];
+  const totalSnCards = studyPaths.reduce(
+    (sum, p) => sum + (p.modules || []).reduce((ms, m) => ms + (m.flashcards?.length || 0), 0),
+    0
+  );
+
   const topLinks = [
     ["dashboard", "layout-dashboard", "dashboard", ""],
+    ...(studyPaths.length
+      ? [["study-notes", "book-marked", "study notes", totalSnCards ? `<span class="weight-tag">${totalSnCards} cards</span>` : ""]]
+      : []),
+    ["deadlines", "clock", "deadlines", state.subject?.exam_date ? `<span class="weight-tag">${escapeHtml(state.subject.exam_date.slice(5))}</span>` : ""],
+    ["calendar", "calendar", "calendar", ""],
     ["graph", "share-2", "knowledge graph", ""],
     ["skills", "clipboard-list", "skills measured", ""],
     ["usage", "activity", "api & usage", usageReqs > 0 ? `<span class="weight-tag">${escapeHtml(formatUsd(usageCost))}</span>` : ""],
@@ -184,6 +202,8 @@ export function renderBreadcrumbs() {
   const hubPrefix = `<a href="/" title="all workspaces">hub</a> <span>/</span> `;
   const simple = {
     dashboard: ["layout-dashboard", "dashboard", false],
+    deadlines: ["clock", "deadlines", true],
+    calendar: ["calendar", "calendar", true],
     graph: ["share-2", "knowledge graph", true],
     skills: ["clipboard-list", "skills measured", true],
     usage: ["activity", "api & usage", true],
@@ -191,6 +211,18 @@ export function renderBreadcrumbs() {
   if (simple[view]) {
     const [icon, label, hasHome] = simple[view];
     bc.innerHTML = `${hubPrefix}${hasHome ? `<a href="#dashboard">${short}</a> <span>/</span> ` : ""}<span class="crumb-current">${lucide(icon, 13)} ${label}</span>`;
+    return;
+  }
+  if (view === "study-notes") {
+    const paths = state.studyNotes?.paths || [];
+    const active = id === "all-flashcards" ? null : paths.find((p) => p.id === id) || paths[0];
+    const tail =
+      id === "all-flashcards"
+        ? ` <span>/</span> <span class="crumb-current">all flashcards</span>`
+        : active
+        ? ` <span>/</span> <span class="crumb-current">lp${escapeHtml(String(active.index))}: ${escapeHtml(active.title)}</span>`
+        : "";
+    bc.innerHTML = `${hubPrefix}<a href="#dashboard">${short}</a> <span>/</span> <a href="#study-notes">${lucide("book-marked", 13)} study notes</a>${tail}`;
     return;
   }
   if (view === "objective") {
@@ -300,6 +332,42 @@ export function wireShellControls() {
   document.getElementById("openSettingsBtnSidebar").addEventListener("click", () => {
     closeDrawerIfMobile();
     appHooks.openSettings();
+  });
+  document.getElementById("cloudSyncBtn")?.addEventListener("click", async () => {
+    const cfg = state.config || {};
+    const startCloudLogin = () => {
+      const cloudUrl = (cfg.cloud_url || "").replace(/\/$/, "");
+      if (!cloudUrl) {
+        showToast("set STUDY_HUB_CLOUD_URL in .env.local or settings to sync", "error");
+        return;
+      }
+      const cb = `${location.origin}/api/cloud/callback?next=${encodeURIComponent(location.pathname + location.hash)}`;
+      location.href = `${cloudUrl}/auth/sync-link?redirect=${encodeURIComponent(cb)}`;
+    };
+    if (!cfg.cloud_connected) {
+      startCloudLogin();
+      return;
+    }
+    const syncBtn = document.getElementById("cloudSyncBtn");
+    const syncLbl = document.getElementById("cloudSyncLabel");
+    if (syncBtn) syncBtn.disabled = true;
+    if (syncLbl) syncLbl.textContent = "syncing…";
+    try {
+      const res = await api("/api/cloud/sync", { method: "POST" });
+      if (res?.progress) state.progress = res.progress;
+      appHooks.renderAll();
+      const topUnits = Math.max(res.local_units || 0, res.cloud_units || 0);
+      showToast(`synced (${res.winner} won: ${topUnits} units)`);
+    } catch (err) {
+      if (err.needs_login || /sign in/i.test(err.message)) {
+        startCloudLogin();
+      } else {
+        showToast(err.message);
+      }
+    } finally {
+      if (syncBtn) syncBtn.disabled = false;
+      if (syncLbl) syncLbl.textContent = state.config?.cloud_connected ? "sync progress" : "connect & sync";
+    }
   });
   document.getElementById("exportProgressBtn").addEventListener("click", () => {
     downloadJson(`${state.slug || "study"}_progress.json`, state.progress);

@@ -9,7 +9,16 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
-from core.backend.config import EXTERNAL_DATA_ROOT, SLUG_RE, SUBJECTS_DIR, ApiError, atomic_write_json, resolve_subject_progress_path, utc_now
+from core.backend.config import (
+    ASSETS_DIR,
+    EXTERNAL_DATA_ROOT,
+    SLUG_RE,
+    SUBJECTS_DIR,
+    ApiError,
+    atomic_write_json,
+    resolve_subject_progress_path,
+    utc_now,
+)
 from core.backend.progress import compute_decayed_score, compute_module_decayed_score, default_progress, load_progress
 
 
@@ -19,10 +28,12 @@ class SubjectContext:
     manifest: dict[str, Any]
     root_dir: Path
     curriculum_path: Path
+    study_notes_path: Path
     progress_path: Path
     images_dir: Path
     media_dir: Path
     curriculum: dict[str, Any]
+    study_notes: dict[str, Any]
 
 
 def _normalize_manifest(slug: str, raw: dict[str, Any]) -> dict[str, Any]:
@@ -68,6 +79,7 @@ def _load_subject_dir(sub_dir: Path, rebuild: bool = False) -> SubjectContext | 
     manifest = _normalize_manifest(slug, raw_manifest)
     data_dir = sub_dir / "data"
     curriculum_path = data_dir / "curriculum.json"
+    study_notes_path = data_dir / "study_notes.json"
     progress_path = resolve_subject_progress_path(slug, data_dir / "progress.json")
     build_script = sub_dir / "build_content.py"
 
@@ -83,27 +95,43 @@ def _load_subject_dir(sub_dir: Path, rebuild: bool = False) -> SubjectContext | 
         curriculum = _starter_curriculum(manifest)
         atomic_write_json(curriculum_path, curriculum)
 
-    raw_img = manifest.get("images_dir") or "images"
-    images_dir = (sub_dir / raw_img).resolve()
-    if EXTERNAL_DATA_ROOT:
-        gcs_img_dir = EXTERNAL_DATA_ROOT / "static-images" / slug
-        if gcs_img_dir.exists():
-            images_dir = gcs_img_dir
-    raw_media = manifest.get("media_dir") or "media"
-    media_dir = (sub_dir / raw_media).resolve()
-    if EXTERNAL_DATA_ROOT:
-        gcs_media_dir = EXTERNAL_DATA_ROOT / "static-media" / slug
-        if gcs_media_dir.exists():
-            media_dir = gcs_media_dir
+    study_notes: dict[str, Any] = {"paths": []}
+    if study_notes_path.exists():
+        try:
+            raw_notes = json.loads(study_notes_path.read_text(encoding="utf-8"))
+            if isinstance(raw_notes, dict) and isinstance(raw_notes.get("paths"), list):
+                study_notes = raw_notes
+        except (json.JSONDecodeError, OSError):
+            study_notes = {"paths": []}
+
+    def _resolve_asset_dir(kind: str, manifest_key: str, gcs_subdir: str) -> Path:
+        if ASSETS_DIR:
+            ext_asset_dir = ASSETS_DIR / slug / kind
+            if ext_asset_dir.exists():
+                return ext_asset_dir
+        if EXTERNAL_DATA_ROOT:
+            gcs_dir = EXTERNAL_DATA_ROOT / gcs_subdir / slug
+            if gcs_dir.exists():
+                return gcs_dir
+        bundled_dir = sub_dir / kind
+        if bundled_dir.exists():
+            return bundled_dir
+        raw_rel = manifest.get(manifest_key) or kind
+        return (sub_dir / raw_rel).resolve()
+
+    images_dir = _resolve_asset_dir("images", "images_dir", "static-images")
+    media_dir = _resolve_asset_dir("media", "media_dir", "static-media")
     return SubjectContext(
         slug=slug,
         manifest=manifest,
         root_dir=sub_dir,
         curriculum_path=curriculum_path,
+        study_notes_path=study_notes_path,
         progress_path=progress_path,
         images_dir=images_dir,
         media_dir=media_dir,
         curriculum=curriculum,
+        study_notes=study_notes,
     )
 
 

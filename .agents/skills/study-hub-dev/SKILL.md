@@ -1,0 +1,35 @@
+# Study Hub Development Reference (`study-hub-dev`)
+
+Load this guide when implementing new features, backend routes, CI/CD changes, or subject workspaces in `study-hub/`.
+
+## 1. Architecture Map
+
+- **`server.py`**: CLI entrypoint; loads `.env.local` -> `.env` defaults unless `STUDY_HUB_DISABLE_DOTENV=1`, then boots `ThreadingHTTPServer`.
+- **`core/backend/`**:
+  - `config.py`: `get_env_name()`, `is_local_env()`, `get_app_version()`, `load_config()`, `save_config()`, `resolve_subject_progress_path()`, `resolve_cheapest_model()`.
+  - `auth.py`: optional Google OAuth 2.0 (`ALLOWED_EMAILS` + `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`) and/or `ACCESS_CODE` HMAC session cookie gate.
+  - `registry.py`: discovers `subjects/*/subject.json`, resolves asset paths (`STUDY_HUB_ASSETS_DIR` -> `STUDY_HUB_DATA_DIR/static-*` -> `subjects/<slug>/{images,media}` -> manifest paths).
+  - `progress.py`: atomic JSON updates, Ebbinghaus decay, bullet retention, unit & combined checklist stats, 50/50 module decay, pace-adjusted quiz scoring.
+  - `ai_flows.py` & `prompts.py`: Gemini endpoints + `select_priority_points()` (Untested -> Incorrect -> Lowest-Retention Decayed).
+  - `http_app.py`: `/api/health`, `/api/subjects`, `/api/config`, `/api/usage`, `/api/conversations`, `/api/<slug>/*`, `/core/*`, `/launcher/*`, `/<slug>/{images,media}/*` with `is_relative_to()` traversal checks.
+- **`core/web/js/`**:
+  - `state.js`, `api.js`, `icons.js`, `math.js`, `mermaid.js`, `domain.js`.
+  - `components/`: `ui.js`, `modal.js`, `mcq.js`, `flashcard.js`, `evalCard.js`, `problem.js`, `askThread.js`.
+  - `features/`: `shell.js` (`appHooks`), `unitQuiz.js`, `moduleChecklist.js`, `quickLearn.js`, `videoStudy.js`, `textbook.js`, `notebooklm.js`, `studio.js`, `highlights.js`, `selectionCoach.js`, `readAloud.js`, `celebration.js`, `tocDock.js`.
+  - `views/`: `dashboard.js`, `studyNotes.js`, `graph.js`, `skills.js`, `objective.js`, `module.js`, `usage.js`, `modals.js`.
+
+## 2. CI/CD, Scripts & Tests
+
+- **`scripts/validate.py`**: static check gate (Python compile, `node --check`, ES import DFS cycle check, CSS braces, zero emojis, secret/ignore guard, subject manifest/curriculum/study_notes schemas).
+- **`tests/`**:
+  - `test_config_env.py`: `STUDY_HUB_ENV`, platform vars, `STUDY_HUB_VERSION`, dotenv precedence, `push_notebooklm` local guard.
+  - `test_decay_parity.py`: Python vs `node` ESM `domain.js` numerical parity + checklist priority queue + submission test.
+  - `test_http_security.py`: in-process HTTP checks for `/api/health`, workspace routes, traversal blocking, and `ACCESS_CODE` auth gate.
+- **`scripts/sync_assets.py`**: copies or `gcloud storage rsync`s subject images/media without hardcoding slugs.
+- **`.github/workflows/ci.yml` & `cd.yml`**, **`cloudbuild.yaml`**, **`deploy/deploy.sh`**, **`deploy/service.yaml.example`**, **`deploy/configure-gcs-versioning.sh`**: parameterized build/test/canary deploy pipeline.
+
+## 3. Rules
+
+- Never use external runtime or test dependencies.
+- Never include emojis in code, docs, workflows, or scripts.
+- Never read/modify/commit real `core/data/{config,gcal,usage,conversations}.json`, `.env*`, or `subjects/*/data/progress.json`.

@@ -1,0 +1,27 @@
+services:
+  study-hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        STUDY_HUB_VERSION: ${STUDY_HUB_VERSION:-}
+    ports:
+      - "${PORT:-8750}:8080"
+    volumes:
+      - ./local-data:/mnt/study-data
+    environment:
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      STUDY_HUB_ENV: ${STUDY_HUB_ENV:-local}
+      STUDY_HUB_DATA_DIR: /mnt/study-data
+      STUDY_HUB_ASSETS_DIR: ${STUDY_HUB_ASSETS_DIR:-}
+      STUDY_HUB_ASSETS_BASE_URL: ${STUDY_HUB_ASSETS_BASE_URL:-}
+      STUDY_HUB_CLOUD_URL: ${STUDY_HUB_CLOUD_URL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      ACCESS_CODE: ${ACCESS_CODE:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    restart: unless-stopped
