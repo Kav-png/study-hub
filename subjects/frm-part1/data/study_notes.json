@@ -1,0 +1,281 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-15T13:20:26Z",
+  "paths": [
+    {
+      "id": "lp-01",
+      "index": 1,
+      "domain_id": "domain-qa",
+      "domain_code": "qa",
+      "weight_label": "20%",
+      "title": "Book 2: Quantitative Analysis — Core Formula & Trap Sheet",
+      "summary": "Probability, distributions, OLS regression diagnostics, ARMA stationarity, EWMA/GARCH volatility precursors, simulation variance reduction, and ML evaluation.",
+      "objective_ids": [
+        "obj-qa-prob",
+        "obj-qa-reg",
+        "obj-qa-ts-ml"
+      ],
+      "path_diagrams": [
+        {
+          "id": "diag-frm-qa-map",
+          "title": "Quantitative Analysis Toolkit Flow",
+          "caption": "Probability and sampling feed OLS diagnostics and stationary ARMA forecasting, which power risk estimation in Books 3 and 4.",
+          "mermaid": "flowchart LR\n  P[\"Probability (QA-1 to QA-4)\"] --> S[\"Moments and Tests (QA-5 to QA-6)\"]\n  S --> R[\"OLS and Diagnostics (QA-7 to QA-9)\"]\n  S --> T[\"ARMA and Unit Roots (QA-10 to QA-11)\"]\n  R --> M[\"Simulation and ML (QA-12 to QA-15)\"]\n  T --> M"
+        }
+      ],
+      "modules": [
+        {
+          "module_id": "frm-01-qa-01",
+          "index": 1,
+          "title": "Probability, Bayes & Moments (QA-1 to QA-5)",
+          "essential_concepts": [
+            {
+              "topic": "Bayes' Rule & Linear Transformations",
+              "layman": "Bayes updates a prior probability with new evidence; linear scaling stretches standard deviation by |a| and variance by a^2.",
+              "must_know": [
+                "Bayes' theorem: $P(A|B) = \\frac{P(B|A)P(A)}{P(B)}$ where $P(B) = \\sum_i P(B|A_i)P(A_i)$.",
+                "For $Y = aX + b$: $E[Y] = aE[X]+b$, $\\text{Var}(Y) = a^2\\text{Var}(X)$, $\\sigma_Y = |a|\\sigma_X$, skewness flips sign if $a < 0$, kurtosis is unchanged.",
+                "Portfolio variance: $\\text{Var}(w_1 X_1 + w_2 X_2) = w_1^2\\sigma_1^2 + w_2^2\\sigma_2^2 + 2w_1 w_2 \\rho_{12}\\sigma_1\\sigma_2$."
+              ],
+              "example": "If $R_p = 0.6 R_1 + 0.4 R_2$ with $\\sigma_1=10\\%, \\sigma_2=20\\%, \\rho=0.25$: $\\text{Var} = 0.36(0.01) + 0.16(0.04) + 2(0.24)(0.25)(0.02) = 0.0124 \\Rightarrow \\sigma_p = 11.14\\%$.",
+              "exam_trap": "Mutually exclusive events with nonzero probability are NEVER independent ($P(A\\cap B)=0 \\neq P(A)P(B)$)."
+            },
+            {
+              "topic": "OLS Diagnostics & Time Series Stationarity (QA-7 to QA-12)",
+              "layman": "Regression errors bias inference before they bias slopes; stationary AR(1) series pull forecasts back toward their long-run mean.",
+              "must_know": [
+                "Heteroskedasticity and multicollinearity leave OLS coefficients **unbiased** (still consistent), but distort standard errors/t-stats; use White robust SEs or GLS.",
+                "Omitted relevant variable correlated with included regressors **biases** OLS coefficients; irrelevant variable inflates variance.",
+                "AR(1) $y_t = c + \\phi y_{t-1} + \\varepsilon_t$ is covariance stationary when $|\\phi| < 1$, with long-run mean $\\mu = \\frac{c}{1-\\phi}$ and lag-$k$ ACF $\\rho_k = \\phi^k$.",
+                "Jarque-Bera test: $JB = \\frac{n}{6}\\left(S^2 + \\frac{(K-3)^2}{4}\\right) \\sim \\chi^2_2$ (uses **excess** kurtosis $K-3$)."
+              ],
+              "example": "AR(1) $y_t = 0.02 + 0.6 y_{t-1} + \\varepsilon_t$ has mean-reverting level $0.02 / (1 - 0.6) = 0.05$.",
+              "exam_trap": "Stationarity in lag-operator form requires characteristic roots to lie **outside** the unit circle."
+            }
+          ],
+          "flashcards": [
+            {
+              "id": "sn-qa-1",
+              "front": "Does heteroskedasticity bias OLS coefficient estimates?",
+              "back": "No. OLS remains unbiased and consistent, but standard errors are biased (making t-stats/F-stats unreliable unless White robust SEs are used).",
+              "tag": "qa-9"
+            },
+            {
+              "id": "sn-qa-2",
+              "front": "What is the Jarque-Bera statistic formula?",
+              "back": "$JB = \\frac{n}{6}\\left(S^2 + \\frac{(K-3)^2}{4}\\right)$, tested against $\\chi^2_2$ with 2 degrees of freedom.",
+              "tag": "qa-12"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lp-02",
+      "index": 2,
+      "domain_id": "domain-fmp",
+      "domain_code": "fmp",
+      "weight_label": "30%",
+      "title": "Book 3: Financial Markets & Products — Core Formula & Trap Sheet",
+      "summary": "Hedging with futures, covered IRP, forward/commodity pricing, put-call parity, bond duration/convexity, MBS prepayments, T-bond CTD, and swap valuation.",
+      "objective_ids": [
+        "obj-fmp-inst",
+        "obj-fmp-fwd",
+        "obj-fmp-opt",
+        "obj-fmp-fi-swaps"
+      ],
+      "path_diagrams": [
+        {
+          "id": "diag-frm-fmp-map",
+          "title": "Derivatives & Fixed-Income Pricing Links",
+          "caption": "No-arbitrage cost-of-carry links spot prices to forwards, FX parity, and swaps, while spot rates bootstrap into bond and MBS valuation.",
+          "mermaid": "flowchart LR\n  Inst[\"Institutions and CCPs (FMP-1 to FMP-6)\"] --> Fwd[\"Hedging, FX Parity and Cost of Carry (FMP-7 to FMP-11)\"]\n  Fwd --> Opt[\"Options, Put-Call Parity and Exotics (FMP-12 to FMP-15)\"]\n  Opt --> FI[\"Rates, Bonds, MBS, Rate Futures and Swaps (FMP-16 to FMP-20)\"]"
+        }
+      ],
+      "modules": [
+        {
+          "module_id": "frm-23-fmp-08",
+          "index": 1,
+          "title": "Futures Hedging, FX & Forward Pricing (FMP-8 to FMP-13)",
+          "essential_concepts": [
+            {
+              "topic": "Optimal Hedge Ratio, Cost of Carry & FX Parity",
+              "layman": "Match futures sensitivity to spot sensitivity, adjust for daily mark-to-market (tailing), and price forwards by funding cost minus asset yield.",
+              "must_know": [
+                "Minimum-variance hedge ratio: $h^* = \\rho\\frac{\\sigma_S}{\\sigma_F}$; tailed contract count $N^* = h^*\\frac{V_S}{V_F}$ (using spot/futures dollar values).",
+                "Equity beta adjustment: $N^* = (\\beta^* - \\beta)\\frac{V_P}{F \\times \\text{multiplier}}$.",
+                "Financial forward price: $F_0 = (S_0 - I)e^{rT}$ (discrete income) or $F_0 = S_0 e^{(r-q)T}$ (yield); commodity with storage $u$ and convenience yield $y$: $F_0 = S_0 e^{(r+u-y)T}$.",
+                "Covered IRP (quote $S$ as Quote/Base): $F = S\\frac{1+r_{\\text{quote}}}{1+r_{\\text{base}}}$ (or $S e^{(r_{\\text{quote}}-r_{\\text{base}})T}$).",
+                "Put-call parity (European): $c + K e^{-rT} = p + S_0 - D$."
+              ],
+              "example": "To cut beta from 1.2 to 0.8 on a \\$50M portfolio when S&P futures price $\\times$ multiplier = \\$250,000: $N^* = (0.8 - 1.2) \\times 50,000,000 / 250,000 = -80$ (short 80 contracts).",
+              "exam_trap": "Contango ($F_0 > S_0$) vs Normal Backwardation ($F_0 < E[S_T]$) are NOT opposites of the same curve—one compares to spot, the other to expected future spot."
+            },
+            {
+              "topic": "Rates, MBS Prepayments, CTD & Swaps (FMP-16 to FMP-20)",
+              "layman": "Bond prices move linearly with duration and bend upward with convexity; mortgages prepay when rates fall, giving MBS negative convexity.",
+              "must_know": [
+                "Price change: $\\frac{\\Delta P}{P} \\approx -D_{\\text{mod}}\\Delta y + \\frac{1}{2} C (\\Delta y)^2$.",
+                "MBS prepayment conversion: $\\text{SMM} = 1 - (1 - \\text{CPR})^{1/12}$; 100% PSA ramps CPR linearly by 0.2%/mo to 6.0% at month 30.",
+                "Treasury bond futures delivery cost: $\\text{Quoted Bond Price} - (\\text{Futures Price} \\times \\text{CF})$ (accrued interest cancels in invoice minus dirty purchase!).",
+                "Interest rate swap value to fixed receiver: $V_{\\text{swap}} = B_{\\text{fixed}} - B_{\\text{float}}$, where $B_{\\text{float}}$ resets to par right after each coupon date."
+              ],
+              "example": "If CPR = 6%, $\\text{SMM} = 1 - (0.94)^{1/12} = 0.005143$ (0.5143% per month).",
+              "exam_trap": "TI BA II Plus Pro `BOND` worksheet computes **Modified Duration (`MOD`)** directly—the standard BA II Plus does not."
+            }
+          ],
+          "flashcards": [
+            {
+              "id": "sn-fmp-1",
+              "front": "When yields are ABOVE 6% (notional coupon), which Treasury bond tends to be Cheapest-to-Deliver (CTD)?",
+              "back": "Low-coupon, long-maturity (HIGH duration) bonds.",
+              "tag": "fmp-19"
+            },
+            {
+              "id": "sn-fmp-2",
+              "front": "How do IO and PO MBS tranches react when interest rates rise?",
+              "back": "PO falls sharply (slower prepayments extend principal); IO often RISES at moderate rate hikes because interest payments last longer.",
+              "tag": "fmp-18"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lp-03",
+      "index": 3,
+      "domain_id": "domain-vrm",
+      "domain_code": "vrm",
+      "weight_label": "30%",
+      "title": "Book 4: Valuation & Risk Models — Core Formula & Trap Sheet",
+      "summary": "VaR vs Expected Shortfall, EWMA & GARCH(1,1), credit EL/UL & Vasicek, DV01/KR01/barbells, binomial trees, Black-Scholes-Merton, and Greeks.",
+      "objective_ids": [
+        "obj-vrm-var",
+        "obj-vrm-credit-op",
+        "obj-vrm-val"
+      ],
+      "path_diagrams": [
+        {
+          "id": "diag-frm-vrm-map",
+          "title": "Valuation & Risk Measurement Architecture",
+          "caption": "Conditional volatility feeds VaR/ES, credit models separate expected vs unexpected loss, and Greeks/KR01 hedge option and bond books.",
+          "mermaid": "flowchart LR\n  Vol[\"EWMA and GARCH(1,1) (VRM-3)\"] --> VaR[\"VaR and Expected Shortfall (VRM-1 to VRM-2)\"]\n  CR[\"Hazard Rates, Vasicek and Op Risk (VRM-4 to VRM-8)\"] --> Cap[\"Economic and Regulatory Capital\"]\n  FI[\"DV01, Convexity and KR01 (VRM-9 to VRM-13)\"] --> Hedge[\"Dynamic and Multi-Key Hedging\"]\n  Opt[\"Binomial Trees, BSM and Greeks (VRM-14 to VRM-16)\"] --> Hedge"
+        }
+      ],
+      "modules": [
+        {
+          "module_id": "frm-36-vrm-01",
+          "index": 1,
+          "title": "VaR, Volatility, Credit, Fixed Income & BSM Greeks (VRM-1 to VRM-16)",
+          "essential_concepts": [
+            {
+              "topic": "VaR, ES, EWMA & GARCH(1,1)",
+              "layman": "VaR draws a single quantile line (and can break subadditivity); ES averages the tail beyond VaR; EWMA and GARCH update today's variance from yesterday's shock.",
+              "must_know": [
+                "1-tailed normal VaR z-scores: 95% -> $1.645$, 99% -> $2.326$; $\\text{VaR}_{T} = \\text{VaR}_{1}\\sqrt{T}$ under i.i.d. zero-mean normal returns.",
+                "Normal Expected Shortfall: $\\text{ES}_\\alpha = \\mu + \\sigma \\frac{\\phi(z_\\alpha)}{1-\\alpha}$ (for loss, always $\\ge \\text{VaR}_\\alpha$ and coherent!).",
+                "EWMA: $\\sigma_n^2 = \\lambda\\sigma_{n-1}^2 + (1-\\lambda)u_{n-1}^2$; GARCH(1,1): $\\sigma_n^2 = \\omega + \\alpha u_{n-1}^2 + \\beta\\sigma_{n-1}^2$ with $V_L = \\frac{\\omega}{1-\\alpha-\\beta}$ and persistence $\\alpha+\\beta < 1$."
+              ],
+              "example": "If GARCH(1,1) has $\\omega = 0.000002, \\alpha = 0.08, \\beta = 0.90$, then $V_L = 0.000002 / 0.02 = 0.0001 \\Rightarrow \\sigma_L = 1\\%$/day.",
+              "exam_trap": "Update **variance** ($\\sigma^2$), never volatility ($\\sigma$), inside EWMA and GARCH recursions before taking the square root."
+            },
+            {
+              "topic": "Credit EL/UL, DV01/KR01, Binomial Trees & Greeks",
+              "layman": "Reserves cover Expected Loss while Capital covers Unexpected Loss; binomial trees check early exercise at every node; stock cannot hedge Gamma.",
+              "must_know": [
+                "Unconditional PD over $t$ years with constant hazard $\\lambda$: $PD(t) = 1 - e^{-\\lambda t}$; credit $EL = PD \\times LGD \\times EAD$; binomial loan $UL = \\sqrt{PD(1-PD)} \\times LGD \\times EAD$.",
+                "DV01 hedge: $F_{\\text{hedge}} = -F_{\\text{port}}\\frac{\\text{DV01}_{\\text{port}}}{\\text{DV01}_{\\text{hedge}}}$; sequential KR01 hedging starts from the longest maturity inward.",
+                "Binomial risk-neutral probability: $p = \\frac{e^{(r-q)\\Delta t} - d}{u - d}$ with $u = e^{\\sigma\\sqrt{\\Delta t}}, d = 1/u$.",
+                "Delta-Gamma-Vega hedging: match Gamma or Vega **first** using traded options, then neutralize residual Delta using the underlying stock."
+              ],
+              "example": "If a portfolio has $\\Gamma = -2,000$ and an option has $\\Delta=0.5, \\Gamma=0.4$, buy $2000/0.4 = +5,000$ options (adding $+2,500$ delta), then short $2,500$ shares.",
+              "exam_trap": "You CANNOT neutralize Gamma or Vega with shares of stock because linear stock has $\\Gamma = 0$ and $\\nu = 0$."
+            }
+          ],
+          "flashcards": [
+            {
+              "id": "sn-vrm-1",
+              "front": "Which coherent risk measure axiom does VaR violate?",
+              "back": "Subadditivity: $\\text{VaR}(A+B)$ can exceed $\\text{VaR}(A) + \\text{VaR}(B)$ for skewed/discrete portfolios.",
+              "tag": "vrm-1"
+            },
+            {
+              "id": "sn-vrm-2",
+              "front": "What is the risk-neutral probability $p$ for a binomial tree on a FUTURES contract?",
+              "back": "$p = \\frac{1 - d}{u - d}$ because futures have zero drift ($q = r$, so $e^{(r-r)\\Delta t} = 1$).",
+              "tag": "vrm-14"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lp-04",
+      "index": 4,
+      "domain_id": "domain-frm",
+      "domain_code": "frm",
+      "weight_label": "20%",
+      "title": "Book 1: Foundations of Risk Management — Core Formula & Trap Sheet",
+      "summary": "Governance & ERM, CAPM/APT & performance ratios, BCBS 239 data aggregation, financial disasters table, 2007-2009 crisis, and GARP Code of Conduct.",
+      "objective_ids": [
+        "obj-frm-gov-capm",
+        "obj-frm-erm-crises"
+      ],
+      "path_diagrams": [
+        {
+          "id": "diag-frm-b1-map",
+          "title": "Foundations: Governance, Pricing & Crisis Lessons",
+          "caption": "Risk governance and data aggregation set the guardrails; CAPM/APT price systematic risk; historical disasters prove how models and liquidity break.",
+          "mermaid": "flowchart LR\n  Gov[\"Governance, Appetite and ERM (FRM-1 to FRM-3, FRM-8)\"] --> Data[\"BCBS 239 Data and CRT (FRM-4, FRM-7)\"]\n  Capm[\"CAPM, Ratios and APT (FRM-5 to FRM-6)\"] --> Ev[\"Market Risk Pricing\"]\n  Hist[\"Disasters, 2008 Crisis and Ethics (FRM-9 to FRM-11)\"] --> Gov"
+        }
+      ],
+      "modules": [
+        {
+          "module_id": "frm-56-frm-05",
+          "index": 1,
+          "title": "CAPM Ratios, Disasters & Code of Conduct (FRM-1 to FRM-11)",
+          "essential_concepts": [
+            {
+              "topic": "CAPM, Performance Ratios & APT (FRM-5 to FRM-6)",
+              "layman": "Sharpe prices total risk, Treynor and Jensen price beta risk, Information Ratio prices active tracking error, and Sortino penalizes only downside volatility.",
+              "must_know": [
+                "Sharpe $= \\frac{R_p - R_f}{\\sigma_p}$ (use for total portfolio); Treynor $= \\frac{R_p - R_f}{\\beta_p}$ (use for well-diversified sub-portfolios).",
+                "Jensen's alpha $\\alpha = R_p - [R_f + \\beta_p(R_m - R_f)]$; Information Ratio $= \\frac{R_p - R_b}{\\text{TE}}$; Sortino $= \\frac{R_p - MAR}{\\sigma_{\\text{downside}}}$.",
+                "Fama-French 3-factor model adds SMB (size) and HML (value) risk premiums to market excess return."
+              ],
+              "example": "If $R_p = 12\\%, R_f = 3\\%, \\beta_p = 1.2, \\sigma_p = 15\\%, R_m = 10\\%$: Sharpe $= 0.60$, Treynor $= 7.5\\%$, Jensen's $\\alpha = 12 - (3 + 1.2\\times 7) = +0.6\\%$.",
+              "exam_trap": "CML applies ONLY to efficient portfolios (using $\\sigma$); SML applies to ALL individual assets and portfolios (using $\\beta$)."
+            },
+            {
+              "topic": "Financial Disasters & GARP Code of Conduct (FRM-9 to FRM-11)",
+              "layman": "Nearly every famous failure pairs leverage or unmonitored model/basis assumptions with a sudden funding liquidity crunch.",
+              "must_know": [
+                "Metallgesellschaft: stack-and-roll short-dated oil futures hedging long-dated supply contracts -> oil drop triggered huge daily margin calls (funding liquidity + basis mismatch).",
+                "LTCM: huge leverage on convergence trades assuming stable correlations -> 1998 Russian default spiked correlations to 1.",
+                "Barings: Nick Leeson controlled BOTH front-office trading and back-office settlement (lack of segregation of duties).",
+                "London Whale (JPM CIO): unauthorized VaR model change + concentrated illiquid CDS positions.",
+                "GARP Code of Conduct: act with integrity, avoid/disclose conflicts, protect confidentiality, follow generally accepted risk practices; violations risk suspension or revocation."
+              ],
+              "example": "When asked how to prevent Barings-style rogue trading, the textbook fix is strict segregation between front-office trade execution and back-office confirmation/reconciliation.",
+              "exam_trap": "In Metallgesellschaft, the hedge was economically sound over the long run—the fatal blow was **cash-flow timing mismatch** on variation margin."
+            }
+          ],
+          "flashcards": [
+            {
+              "id": "sn-frm-1",
+              "front": "Which ratio compares excess return over a benchmark to tracking error?",
+              "back": "Information Ratio = $(R_p - R_b) / \\sigma(R_p - R_b)$.",
+              "tag": "frm-5"
+            },
+            {
+              "id": "sn-frm-2",
+              "front": "What single control failure enabled Nick Leeson to hide Barings' losses?",
+              "back": "He ran both front-office trading and back-office settlement/accounting (no segregation of duties).",
+              "tag": "frm-9"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

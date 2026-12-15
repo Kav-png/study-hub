@@ -37,59 +37,130 @@ def remaining_modules(curriculum: dict[str, Any], read_units: dict[str, Any]) ->
         units = mod.get("units") or []
         unread = sum(1 for u in units if not read_units.get(u.get("id")))
         if unread > 0:
-            out.append({"id": mod["id"], "title": mod.get("title", mod["id"]), "unread": unread, "total": len(units)})
+            study_days = max(1, int(mod.get("study_days") or 1))
+            slots = min(study_days, unread) if study_days > 1 else 1
+            out.append({
+                "id": mod["id"],
+                "title": mod.get("title", mod["id"]),
+                "unread": unread,
+                "total": len(units),
+                "study_days": study_days,
+                "slots": slots,
+            })
     return out
 
 
+def _review_note_for_weekday(wd: int) -> str:
+    if wd == 5:
+        return "error-log repair, missed questions & formula sheets"
+    if wd == 6:
+        return "cumulative spaced review across prior weeks"
+    return "review, flashcards and practice"
+
+
 def build_plan(
-    remaining: list[dict[str, Any]], start: date, exam: date, daily_target: int, keep_review_day: bool = True
+    remaining: list[dict[str, Any]],
+    start: date,
+    exam: date,
+    daily_target: int,
+    keep_review_day: bool = True,
+    review_weekdays: tuple[int, ...] | list[int] = (),
 ) -> dict[str, Any]:
     """Schedule `remaining` modules from `start` up to the day before `exam` at >= daily_target modules/day.
 
+    Supports multi-day modules (`slots` / `study_days`) and dedicated `review_weekdays` (0=Mon..6=Sun) when slack exists.
     If the target is too slow to finish before the exam, the pace is raised automatically (required pace).
     If the target is faster than needed, the leftover days become explicit review days before the exam.
     """
     daily_target = max(1, min(10, int(daily_target)))
     last_study = exam - timedelta(days=1) if exam > start else exam
     avail = max(1, (last_study - start).days + 1)
+
+    expanded: list[dict[str, Any]] = []
+    for m in remaining:
+        slots = max(1, int(m.get("slots") or m.get("study_days") or 1))
+        for s in range(1, slots + 1):
+            expanded.append({
+                "id": m["id"],
+                "title": m.get("title", m["id"]),
+                "unread": int(m.get("unread") or 1),
+                "slot": s,
+                "slots": slots,
+            })
+
+    total_slots = len(expanded)
+    review_set = {int(d) for d in (review_weekdays or ()) if isinstance(d, int) and 0 <= d <= 6}
+    all_dates = [start + timedelta(days=i) for i in range(avail)]
+    non_review_dates = [d for d in all_dates if d.weekday() not in review_set]
+
+    use_review_weekdays = bool(review_set) and len(non_review_dates) > 0 and total_slots <= daily_target * max(
+        1, len(non_review_dates) - (1 if keep_review_day and len(non_review_dates) > 2 else 0)
+    )
+    active_cap_dates = len(non_review_dates) if use_review_weekdays else avail
+
     # hold the final study day for review when there is slack and more than 2 days exist
-    study_days_cap = avail - 1 if (keep_review_day and avail > 2 and len(remaining) <= daily_target * (avail - 1)) else avail
-    n = len(remaining)
-    required = math.ceil(n / study_days_cap) if n else 0
+    study_days_cap = (
+        active_cap_dates - 1
+        if (keep_review_day and active_cap_dates > 2 and total_slots <= daily_target * (active_cap_dates - 1))
+        else active_cap_dates
+    )
+    study_days_cap = max(1, study_days_cap)
+    required = math.ceil(total_slots / study_days_cap) if total_slots else 0
     effective = max(daily_target, required)
     feasible = required <= daily_target
 
     days: list[dict[str, Any]] = []
-    cursor = start
     idx = 0
-    # balance by unread-unit load: fill each day up to `effective` modules, never exceeding the study cap
-    while idx < n and cursor <= last_study:
-        chunk = remaining[idx : idx + effective]
-        idx += len(chunk)
-        units = sum(m["unread"] for m in chunk)
-        note = "today's focus" if cursor == date.today() else f"{units} units to read"
-        days.append({"date": cursor.isoformat(), "module_ids": [m["id"] for m in chunk], "note": note, "kind": "study"})
-        cursor += timedelta(days=1)
-    finish = days[-1]["date"] if days else ""
-
-    # leftover days -> review, final day -> exam eve/exam
     review_count = 0
-    while cursor <= last_study:
-        days.append({"date": cursor.isoformat(), "module_ids": [], "note": "review, flashcards and practice", "kind": "review"})
-        review_count += 1
-        cursor += timedelta(days=1)
+    finish = ""
+    for cursor in all_dates:
+        if idx >= total_slots:
+            days.append({"date": cursor.isoformat(), "module_ids": [], "note": _review_note_for_weekday(cursor.weekday()) if use_review_weekdays else "review, flashcards and practice", "kind": "review"})
+            review_count += 1
+            continue
+        if use_review_weekdays and cursor.weekday() in review_set:
+            days.append({
+                "date": cursor.isoformat(),
+                "module_ids": [],
+                "note": _review_note_for_weekday(cursor.weekday()),
+                "kind": "review",
+            })
+            review_count += 1
+            continue
+
+        chunk: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        # Keep multi-day slots on distinct days when possible
+        while idx < total_slots and len(chunk) < effective:
+            nxt = expanded[idx]
+            if nxt["id"] in seen_ids and len(chunk) > 0:
+                break
+            chunk.append(nxt)
+            seen_ids.add(nxt["id"])
+            idx += 1
+
+        if len(chunk) == 1 and chunk[0]["slots"] > 1:
+            s_num, s_tot = chunk[0]["slot"], chunk[0]["slots"]
+            note = "day 1 of 2 — first half + examples" if s_num == 1 else f"day {s_num} of {s_tot} — second half + mcqs"
+        else:
+            units = sum(m["unread"] for m in chunk)
+            note = "today's focus" if cursor == date.today() else f"{units} units to read"
+        days.append({"date": cursor.isoformat(), "module_ids": [m["id"] for m in chunk], "note": note, "kind": "study"})
+        finish = cursor.isoformat()
+
     days.append({"date": exam.isoformat(), "module_ids": [], "note": "exam day", "kind": "exam"})
 
+    n = len(remaining)
     if not n:
         strategy = "every module is read. use the remaining days for review and practice."
     elif feasible:
         strategy = (
-            f"{n} modules at {effective}/day finishes {finish}; "
+            f"{n} modules ({total_slots} study days) at {effective}/day finishes {finish}; "
             f"{review_count} review {'day' if review_count == 1 else 'days'} before the exam."
         )
     else:
         strategy = (
-            f"{n} modules in {study_days_cap} study days needs {required}/day, which is above your {daily_target}/day target. "
+            f"{total_slots} study blocks in {study_days_cap} study days needs {required}/day, which is above your {daily_target}/day target. "
             f"pace was raised to {effective}/day. consider moving the exam date or cutting scope."
         )
     return {
@@ -121,7 +192,8 @@ def handle_plan_rebuild(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
 
     prog_now = load_progress(ctx.progress_path)
     remaining = remaining_modules(ctx.curriculum, prog_now.get("read_units") or {})
-    built = build_plan(remaining, start, exam, daily_target)
+    review_weekdays = tuple(ctx.manifest.get("review_weekdays") or ())
+    built = build_plan(remaining, start, exam, daily_target, review_weekdays=review_weekdays)
     plan = {"exam_date": exam.isoformat(), **built, "source": "auto", "updated_at": utc_now()}
     prog = update_progress(ctx.progress_path, lambda p: p.__setitem__("study_plan", plan))[0]
     return {"study_plan": plan, "progress": prog}

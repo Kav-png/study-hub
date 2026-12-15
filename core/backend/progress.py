@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json, math, re, threading, uuid
+import base64, json, math, re, threading, uuid
 from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
@@ -17,6 +17,7 @@ PROGRESS_DICT_KEYS = (
     "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
     "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "unit_checklists", "checklist_quizzes",
     "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
+    "source_materials",
 )
 _RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
 
@@ -36,7 +37,16 @@ def _s(body: dict[str, Any], key: str, default: str = "") -> str:
 
 
 def default_progress() -> dict[str, Any]:
-    return {"updated_at": utc_now(), **{k: {} for k in PROGRESS_DICT_KEYS}, "custom_links": [], "deadlines": []}
+    return {
+        "updated_at": utc_now(),
+        **{k: {} for k in PROGRESS_DICT_KEYS},
+        "custom_links": [],
+        "deadlines": [],
+        "deadlines_seeded": False,
+        "gcal_last_pushed_at": "",
+        "study_sessions": [],
+        "error_log": [],
+    }
 
 
 def _read_unlocked(path: Path) -> dict[str, Any]:
@@ -365,6 +375,14 @@ def handle_put_progress(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
                 p[k] = body[k]
         if "custom_links" in body and isinstance(body["custom_links"], list):
             p["custom_links"] = body["custom_links"]
+        if "study_sessions" in body and isinstance(body["study_sessions"], list):
+            p["study_sessions"] = body["study_sessions"]
+        if "error_log" in body and isinstance(body["error_log"], list):
+            p["error_log"] = body["error_log"]
+        if "deadlines_seeded" in body:
+            p["deadlines_seeded"] = bool(body["deadlines_seeded"])
+        if "gcal_last_pushed_at" in body:
+            p["gcal_last_pushed_at"] = str(body.get("gcal_last_pushed_at") or "")[:40]
     return update_progress(ctx.progress_path, mutate)[0]
 
 
@@ -750,5 +768,351 @@ def handle_sync_import(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             p["custom_links"] = incoming["custom_links"]
         if isinstance(incoming.get("deadlines"), list):
             p["deadlines"] = incoming["deadlines"]
+        if "deadlines_seeded" in incoming:
+            p["deadlines_seeded"] = bool(incoming.get("deadlines_seeded"))
+        if "gcal_last_pushed_at" in incoming:
+            p["gcal_last_pushed_at"] = str(incoming.get("gcal_last_pushed_at") or "")[:40]
+        if isinstance(incoming.get("study_sessions"), list):
+            p["study_sessions"] = incoming["study_sessions"]
+        if isinstance(incoming.get("error_log"), list):
+            p["error_log"] = incoming["error_log"]
     prog = update_progress(ctx.progress_path, mutate)[0]
     return {"progress": prog}
+
+
+def ensure_default_deadlines(ctx: Any) -> dict[str, Any]:
+    """Load progress and seed manifest default_deadlines once if not already seeded."""
+    prog = load_progress(ctx.progress_path)
+    defaults = ctx.manifest.get("default_deadlines") or []
+    if not defaults or prog.get("deadlines_seeded"):
+        return prog
+
+    def mutate(p: dict[str, Any]) -> None:
+        if p.get("deadlines_seeded"):
+            return
+        existing = [d for d in (p.get("deadlines") or []) if isinstance(d, dict)]
+        seen_ids = {str(d.get("id") or "") for d in existing if d.get("id")}
+        seen_keys = {(str(d.get("title") or "").strip().lower(), str(d.get("date") or "").strip()) for d in existing}
+        for raw in defaults:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title") or "").strip()[:120]
+            due = str(raw.get("date") or "").strip()
+            if not title or not re.match(r"^\d{4}-\d{2}-\d{2}$", due):
+                continue
+            dl_id = str(raw.get("id") or "").strip() or f"dl-{uuid.uuid4().hex[:10]}"
+            key = (title.lower(), due)
+            if dl_id in seen_ids or key in seen_keys:
+                continue
+            seen_ids.add(dl_id)
+            seen_keys.add(key)
+            existing.append({
+                "id": dl_id,
+                "title": title,
+                "date": due,
+                "time": str(raw.get("time") or "").strip(),
+                "note": str(raw.get("note") or "").strip()[:300],
+                "done": False,
+            })
+        p["deadlines"] = sorted(existing, key=lambda d: (d.get("date", ""), d.get("time", "")))
+        p["deadlines_seeded"] = True
+
+    return update_progress(ctx.progress_path, mutate)[0]
+
+
+def handle_session_log(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    try:
+        minutes = int(round(float(body.get("minutes") or 0)))
+    except (TypeError, ValueError) as exc:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "minutes must be a number") from exc
+    if minutes < 1 or minutes > 600:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "minutes must be between 1 and 600")
+    try:
+        target_minutes = int(round(float(body.get("target_minutes") or 0)))
+    except (TypeError, ValueError):
+        target_minutes = 0
+    target_minutes = max(0, min(600, target_minutes))
+    day = _s(body, "date") or datetime.now(timezone.utc).date().isoformat()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "date must be YYYY-MM-DD")
+    entry = {
+        "id": f"ses-{uuid.uuid4().hex[:10]}",
+        "date": day,
+        "minutes": minutes,
+        "target_minutes": target_minutes,
+        "module_id": _s(body, "module_id")[:120],
+        "module_title": _s(body, "module_title")[:160],
+        "note": _s(body, "note")[:240],
+        "completed_at": utc_now(),
+    }
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        sessions = [s for s in (p.get("study_sessions") or []) if isinstance(s, dict)]
+        sessions.append(entry)
+        p["study_sessions"] = sessions[-500:]
+        return entry
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"session": saved, "progress": prog}
+
+
+def handle_error_log_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    trap = _s(body, "trap")[:400]
+    fix = _s(body, "fix")[:400]
+    if not trap or not fix:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "trap and fix are both required")
+    err_id = _s(body, "id")
+    module_id = _s(body, "module_id")[:120]
+    module_title = _s(body, "module_title")[:160]
+    domain_id = _s(body, "domain_id")[:80]
+    topic = _s(body, "topic")[:140]
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        items = [e for e in (p.get("error_log") or []) if isinstance(e, dict)]
+        existing = next((e for e in items if e.get("id") == err_id), None) if err_id else None
+        if existing is not None:
+            updated = {
+                **existing,
+                "module_id": module_id or existing.get("module_id", ""),
+                "module_title": module_title or existing.get("module_title", ""),
+                "domain_id": domain_id or existing.get("domain_id", ""),
+                "topic": topic,
+                "trap": trap,
+                "fix": fix,
+            }
+            p["error_log"] = [updated if e.get("id") == err_id else e for e in items]
+            return updated
+        entry = {
+            "id": f"err-{uuid.uuid4().hex[:10]}",
+            "module_id": module_id,
+            "module_title": module_title,
+            "domain_id": domain_id,
+            "topic": topic,
+            "trap": trap,
+            "fix": fix,
+            "resolved": False,
+            "ts": utc_now(),
+        }
+        p["error_log"] = [entry, *items][:500]
+        return entry
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"entry": saved, "progress": prog}
+
+
+def handle_error_log_toggle(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    err_id = _s(body, "id")
+    if not err_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "id is required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        for e in p.get("error_log") or []:
+            if isinstance(e, dict) and e.get("id") == err_id:
+                e["resolved"] = bool(body.get("resolved", not e.get("resolved")))
+                return e
+        raise ApiError(HTTPStatus.NOT_FOUND, "error log entry not found")
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"entry": saved, "progress": prog}
+
+
+def handle_error_log_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    err_id = _s(body, "id")
+    if not err_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "id is required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any] | None:
+        items = [e for e in (p.get("error_log") or []) if isinstance(e, dict)]
+        gone = next((e for e in items if e.get("id") == err_id), None)
+        p["error_log"] = [e for e in items if e.get("id") != err_id]
+        return gone
+
+    prog, removed = update_progress(ctx.progress_path, mutate)
+    return {"removed": removed, "progress": prog}
+
+
+_TEXT_SOURCE_EXTS = {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".html", ".htm", ".xml", ".yaml", ".yml"}
+_MAX_SOURCE_BYTES = 12 * 1024 * 1024
+_MAX_SOURCE_CHARS = 40000
+
+
+def _extract_source_from_upload(ctx: Any, item_id: str, filename: str, mime_type: str, data_b64: str) -> str:
+    clean_b64 = data_b64.split(",", 1)[-1].strip()
+    try:
+        raw_bytes = base64.b64decode(clean_b64, validate=True)
+    except Exception as exc:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "invalid base64 file payload") from exc
+    if not raw_bytes:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "uploaded file is empty")
+    if len(raw_bytes) > _MAX_SOURCE_BYTES:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "uploaded file exceeds 12 MB limit")
+
+    ext = Path(filename).suffix.lower() if filename else ""
+    mime = (mime_type or "").lower().strip()
+    if mime.startswith("text/") or mime == "application/json" or ext in _TEXT_SOURCE_EXTS:
+        decoded = raw_bytes.decode("utf-8", errors="replace").strip()
+        if not decoded:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "uploaded text file is empty")
+        return decoded[:_MAX_SOURCE_CHARS]
+
+    if mime == "application/pdf" or ext == ".pdf":
+        resolved_mime = "application/pdf"
+    elif mime.startswith("image/") or ext in {".png", ".jpg", ".jpeg", ".webp"}:
+        resolved_mime = mime if mime.startswith("image/") else (
+            "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+        )
+    else:
+        raise ApiError(
+            HTTPStatus.BAD_REQUEST,
+            "unsupported file type — upload pdf, txt, md, csv, html, json, or png/jpg/webp image",
+        )
+
+    from core.backend.config import load_config, require_api_key
+    from core.backend.gemini import call_gemini_api
+
+    api_key, _ = require_api_key(
+        "Add a Gemini API key in Settings to extract text from PDFs or images, or upload .txt/.md files or paste text directly."
+    )
+    model = load_config()["model"]
+    short = str(ctx.manifest.get("short_name") or ctx.slug)
+    extract_prompt = (
+        f"Extract all study content from this {short} document cleanly in Markdown.\n"
+        "Preserve exact definitions, numbers, tables, worked examples, and key distinctions.\n"
+        "Format mathematical formulas in LaTeX ($...$ inline or $$...$$ display) and omit page headers/footers."
+    )
+    try:
+        extracted = call_gemini_api(
+            api_key=api_key,
+            model=model,
+            system_instruction="You are a precise technical and quantitative document extractor.",
+            contents=[{
+                "role": "user",
+                "parts": [
+                    {"inline_data": {"mime_type": resolved_mime, "data": base64.b64encode(raw_bytes).decode("ascii")}},
+                    {"text": extract_prompt},
+                ],
+            }],
+            json_mode=False,
+            temperature=0.1,
+            action="extract_source",
+            subject=ctx.slug,
+            item_id=item_id,
+            item_title=filename or "uploaded file",
+        )
+    except RuntimeError as exc:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, f"failed to extract uploaded file: {exc}") from exc
+    cleaned = extracted.strip()
+    if not cleaned:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "could not extract readable text from this file")
+    return cleaned[:_MAX_SOURCE_CHARS]
+
+
+def handle_source_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id = _s(body, "item_id")
+    if not item_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id is required")
+    filename = _s(body, "filename")[:140]
+    mime_type = _s(body, "mime_type")[:80]
+    kind = "file" if _s(body, "kind") == "file" or filename else "text"
+    content = str(body.get("content") or "").strip()[:_MAX_SOURCE_CHARS]
+    data_b64 = str(body.get("data_base64") or "").strip()
+
+    if not content and data_b64:
+        content = _extract_source_from_upload(ctx, item_id, filename, mime_type, data_b64)
+    if not content:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "paste notes or upload a file with readable content")
+
+    title = (_s(body, "title") or filename or "pasted notes")[:120]
+    entry = {
+        "id": f"src-{uuid.uuid4().hex[:10]}",
+        "title": title,
+        "kind": kind,
+        "filename": filename,
+        "mime_type": mime_type or ("text/plain" if kind == "text" else ""),
+        "content": content,
+        "char_count": len(content),
+        "enabled": True,
+        "ts": utc_now(),
+    }
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        bucket = dict(p.get("source_materials") or {})
+        items = [s for s in (bucket.get(item_id) or []) if isinstance(s, dict)]
+        items = [entry, *items][:20]
+        bucket[item_id] = items
+        p["source_materials"] = bucket
+        return entry
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"source": saved, "progress": prog}
+
+
+def handle_source_update(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id, src_id = _s(body, "item_id"), _s(body, "id")
+    if not item_id or not src_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id and id are required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        bucket = dict(p.get("source_materials") or {})
+        items = [dict(s) for s in (bucket.get(item_id) or []) if isinstance(s, dict)]
+        target = next((s for s in items if s.get("id") == src_id), None)
+        if target is None:
+            raise ApiError(HTTPStatus.NOT_FOUND, "source material not found")
+        if "title" in body:
+            t = _s(body, "title")[:120]
+            if t:
+                target["title"] = t
+        if "content" in body:
+            c = str(body.get("content") or "").strip()[:_MAX_SOURCE_CHARS]
+            if not c:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "content cannot be empty")
+            target["content"] = c
+            target["char_count"] = len(c)
+        target["ts"] = utc_now()
+        bucket[item_id] = [target if s.get("id") == src_id else s for s in items]
+        p["source_materials"] = bucket
+        return target
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"source": saved, "progress": prog}
+
+
+def handle_source_toggle(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id, src_id = _s(body, "item_id"), _s(body, "id")
+    if not item_id or not src_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id and id are required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        bucket = dict(p.get("source_materials") or {})
+        items = [dict(s) for s in (bucket.get(item_id) or []) if isinstance(s, dict)]
+        target = next((s for s in items if s.get("id") == src_id), None)
+        if target is None:
+            raise ApiError(HTTPStatus.NOT_FOUND, "source material not found")
+        target["enabled"] = bool(body.get("enabled", not target.get("enabled", True)))
+        bucket[item_id] = [target if s.get("id") == src_id else s for s in items]
+        p["source_materials"] = bucket
+        return target
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"source": saved, "progress": prog}
+
+
+def handle_source_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id, src_id = _s(body, "item_id"), _s(body, "id")
+    if not item_id or not src_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id and id are required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any] | None:
+        bucket = dict(p.get("source_materials") or {})
+        items = [s for s in (bucket.get(item_id) or []) if isinstance(s, dict)]
+        gone = next((s for s in items if s.get("id") == src_id), None)
+        remaining = [s for s in items if s.get("id") != src_id]
+        if remaining:
+            bucket[item_id] = remaining
+        else:
+            bucket.pop(item_id, None)
+        p["source_materials"] = bucket
+        return gone
+
+    prog, removed = update_progress(ctx.progress_path, mutate)
+    return {"removed": removed, "progress": prog}

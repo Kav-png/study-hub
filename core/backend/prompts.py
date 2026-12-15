@@ -149,21 +149,86 @@ def build_grader_prompt(curriculum: dict[str, Any], kind: str, item: dict[str, A
     )
 
 
-def build_practice_prompts(mode: str, item: dict[str, Any], skills: list[str], context_text: str, count: int, subject: dict[str, Any] | None = None) -> tuple[str, str]:
+def build_practice_prompts(
+    mode: str,
+    item: dict[str, Any],
+    skills: list[str],
+    context_text: str,
+    count: int,
+    subject: dict[str, Any] | None = None,
+    *,
+    style: str = "exam_mix",
+    difficulty: str = "mixed",
+    focus_prompt: str = "",
+    existing_stems: list[str] | None = None,
+    user_sources_text: str = "",
+    source_scope: str = "all",
+    error_log_text: str = "",
+) -> tuple[str, str]:
     p = _persona(subject)
     if mode == "flashcards":
+        src_block = f"\n\nLearner Uploaded/Pasted Notes:\n{user_sources_text}" if user_sources_text else ""
         return (
             f"You are an {p['role']}.\nGenerate {count} concise, high-yield study flashcards grounded in the provided study material.\n"
             f"Cover key syntax, rules, trade-offs ({p['focus']}), and common misconceptions.\n"
             'Return VALID JSON matching this schema:\n{"flashcards": [{"front": "<short question or term>", "back": "<crisp 1-3 sentence answer>", "tag": "<subtopic>"}]}',
-            f"Topic: {item['title']}\n\nSkills:\n{_bullets(skills)}\n\nStudy Material:\n{context_text}\n\nGenerate {count} distinct flashcards.",
+            f"Topic: {item['title']}\n\nSkills:\n{_bullets(skills)}\n\nStudy Material:\n{context_text}{src_block}\n\nGenerate {count} distinct flashcards.",
         )
-    return (
-        f"You are an {p['role']} item writer.\nCreate {count} realistic {p['short']} multiple-choice questions with exactly 4 options each.\n"
-        f"Make distractors plausible (testing {p['distractor_hint']}).\n"
-        'Return VALID JSON matching this exact schema:\n{"questions": [{"question": "<scenario or conceptual stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "explanation": "<why the correct answer wins and why key distractors are wrong>", "skill": "<short skill tag>"}]}',
-        f"Topic: {item['title']}\n\nTarget Skills:\n{_bullets(skills)}\n\nReference Material:\n{context_text}\n\nGenerate {count} varied multiple-choice questions.",
+
+    style_rules = {
+        "exam_mix": "Mix realistic quantitative/applied calculation problems with conceptual exam traps ('which statement is least accurate?', assumptions, and edge cases).",
+        "calculation": "Focus heavily on numerical problem-solving with realistic inputs, step-by-step math in LaTeX ($...$) in explanations, and calculator-ready precision.",
+        "conceptual": "Focus on qualitative distinctions, model assumptions, breaking points, and subtle exam-style distractors rather than routine arithmetic.",
+        "formulas": "Test formula mechanics, directional sensitivities (what rises or falls when an input changes), boundary conditions, and sign conventions.",
+    }.get(style, "Mix realistic quantitative/applied calculation problems with conceptual exam traps.")
+
+    diff_rule = (
+        "Vary difficulty across foundation, applied, and exam-hard."
+        if difficulty == "mixed"
+        else f"Set EVERY question to '{difficulty}' difficulty."
     )
+    avoid_block = (
+        "\n\nDO NOT REPEAT OR PARAPHRASE ANY EXISTING QUESTION STEMS BELOW:\n"
+        + "\n".join(f"- {s[:180]}" for s in (existing_stems or [])[:40])
+        if existing_stems
+        else ""
+    )
+    focus_block = f"\n\nLearner Custom Focus Instructions:\n{focus_prompt.strip()}" if focus_prompt.strip() else ""
+    err_block = f"\n\nLearner Past Mistake Patterns to Test/Probe:\n{error_log_text}" if error_log_text else ""
+
+    if source_scope == "sources_only" and user_sources_text:
+        ref_sections = f"Learner Uploaded / Pasted Study Material (PRIMARY SOURCE):\n{user_sources_text}"
+        skills_section = ""
+    elif user_sources_text:
+        ref_sections = (
+            f"Learner Uploaded / Pasted Study Material:\n{user_sources_text}\n\n"
+            f"Curriculum Reference Material:\n{context_text}"
+        )
+        skills_section = f"Target Learning Objectives / Skills:\n{_bullets(skills)}\n\n"
+    else:
+        ref_sections = f"Reference Material:\n{context_text}"
+        skills_section = f"Target Learning Objectives / Skills:\n{_bullets(skills)}\n\n"
+
+    sys_p = (
+        f"You are an {p['role']} item writer.\n"
+        f"Create {count} realistic {p['short']} multiple-choice questions with exactly 4 options each.\n"
+        f"Style requirement: {style_rules}\n"
+        f"Difficulty requirement: {diff_rule}\n"
+        f"Make distractors plausible (testing {p['distractor_hint']}).\n"
+        "Never leak hints in option lengths and ensure exactly ONE choice is unambiguously correct.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"questions": [{"question": "<scenario, calculation, or conceptual stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "difficulty": "foundation" | "applied" | "exam-hard", "explanation": "<why the correct answer wins and why key distractors are wrong>", "skill": "<short skill or source tag>"}]}'
+    )
+    user_p = (
+        f"Topic: {item['title']}\n\n"
+        f"{skills_section}"
+        f"{ref_sections}"
+        f"{focus_block}"
+        f"{err_block}"
+        f"{avoid_block}\n\n"
+        f"Generate {count} distinct, non-overlapping multiple-choice questions now."
+    )
+    return sys_p, user_p
 
 
 def build_mcq_grader_prompt(subject: dict[str, Any] | None = None) -> str:

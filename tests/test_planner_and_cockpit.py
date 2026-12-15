@@ -1,0 +1,319 @@
+"""Tests for manifest-driven FRM Part I cockpit, multi-day/weekend planner, and session/error-log routes."""
+
+from __future__ import annotations
+
+import base64
+import email.parser
+import gzip
+import importlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+REPO_DIR = Path(__file__).resolve().parent.parent
+if str(REPO_DIR) not in sys.path:
+    sys.path.insert(0, str(REPO_DIR))
+
+from core.backend import config, gcal, http_app, planner, progress, prompts, registry  # noqa: E402
+
+
+class _FakeSocket:
+    def __init__(self, raw_request: bytes) -> None:
+        self._rfile = io.BytesIO(raw_request)
+        self.wfile = io.BytesIO()
+
+    def makefile(self, mode: str, *_args, **_kwargs):
+        return self._rfile if "r" in mode else self.wfile
+
+    def sendall(self, data: bytes) -> None:
+        self.wfile.write(data)
+
+
+class PlannerAndCockpitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._orig_env = dict(os.environ)
+        cls._tmp_dir = tempfile.TemporaryDirectory()
+        os.environ["STUDY_HUB_DATA_DIR"] = cls._tmp_dir.name
+        os.environ["STUDY_HUB_ENV"] = "local"
+        os.environ.pop("ACCESS_CODE", None)
+        os.environ.pop("GOOGLE_CLIENT_ID", None)
+        os.environ.pop("GOOGLE_CLIENT_SECRET", None)
+
+        importlib.reload(config)
+        importlib.reload(progress)
+        importlib.reload(planner)
+        importlib.reload(gcal)
+        importlib.reload(registry)
+        importlib.reload(http_app)
+
+        class _SilentHandler(http_app.StudyHubHandler):
+            def log_message(self, format: str, *args) -> None:
+                pass
+
+        reg = registry.SubjectRegistry()
+        reg.load_all(rebuild=False)
+        _SilentHandler.registry = reg
+        cls._registry = reg
+        cls._handler_cls = _SilentHandler
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        os.environ.clear()
+        os.environ.update(cls._orig_env)
+        importlib.reload(config)
+        importlib.reload(progress)
+        importlib.reload(planner)
+        importlib.reload(gcal)
+        importlib.reload(registry)
+        importlib.reload(http_app)
+        cls._tmp_dir.cleanup()
+
+    def _request_raw(self, method: str, path: str, body: dict | None = None) -> tuple[int, email.message.Message, bytes]:
+        headers = {"Host": "127.0.0.1:8750"}
+        raw_body = b""
+        if body is not None:
+            raw_body = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            headers["Content-Length"] = str(len(raw_body))
+
+        head = [f"{method} {path} HTTP/1.1"] + [f"{k}: {v}" for k, v in headers.items()]
+        raw_req = ("\r\n".join(head) + "\r\n\r\n").encode("utf-8") + raw_body
+        sock = _FakeSocket(raw_req)
+        self._handler_cls(sock, ("127.0.0.1", 50000), server=None)
+        raw_resp = sock.wfile.getvalue()
+        header_bytes, _, body_bytes = raw_resp.partition(b"\r\n\r\n")
+        status_line, _, header_block = header_bytes.decode("iso-8859-1").partition("\r\n")
+        status = int(status_line.split(" ", 2)[1])
+        parsed_headers = email.parser.Parser().parsestr(header_block)
+        if parsed_headers.get("Content-Encoding", "").lower() == "gzip":
+            body_bytes = gzip.decompress(body_bytes)
+        return status, parsed_headers, body_bytes
+
+    def _request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        status, _, body_bytes = self._request_raw(method, path, body)
+        payload = json.loads(body_bytes.decode("utf-8")) if body_bytes.startswith((b"{", b"[")) else {}
+        return status, payload
+
+    def test_frm_part1_manifest_and_curriculum(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        self.assertIsNotNone(ctx)
+        self.assertEqual(ctx.manifest["exam_date"], "2027-05-08")
+        self.assertEqual(ctx.manifest["daily_target"], 1)
+        self.assertEqual(ctx.manifest["daily_study_minutes"], 120)
+        self.assertEqual(ctx.manifest["exam_duration_minutes"], 240)
+        self.assertEqual(ctx.manifest["review_weekdays"], [5, 6])
+        self.assertEqual(len(ctx.manifest["session_phases"]), 7)
+        self.assertGreaterEqual(len(ctx.manifest["default_deadlines"]), 10)
+        self.assertEqual(len(ctx.curriculum["modules"]), 62)
+        self.assertEqual(sum(d["weight"] for d in ctx.curriculum["domains"]), 100)
+
+    def test_multiday_and_weekend_review_planner(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        # Two-day module scales down to 1 slot once unit 1 is read
+        two_day_mod = next(m for m in ctx.curriculum["modules"] if m.get("study_days") == 2)
+        rem_full = planner.remaining_modules({"modules": [two_day_mod]}, {})
+        self.assertEqual(rem_full[0]["slots"], 2)
+        rem_half = planner.remaining_modules({"modules": [two_day_mod]}, {two_day_mod["units"][0]["id"]: True})
+        self.assertEqual(rem_half[0]["slots"], 1)
+
+        # Build plan over 2 weeks starting Tuesday Dec 15, 2026 with Sat/Sun review weekdays
+        sample_rem = [
+            {"id": "m1", "title": "M1", "unread": 1, "total": 1, "study_days": 1, "slots": 1},
+            {"id": "m2", "title": "M2", "unread": 2, "total": 2, "study_days": 2, "slots": 2},
+            {"id": "m3", "title": "M3", "unread": 1, "total": 1, "study_days": 1, "slots": 1},
+        ]
+        built = planner.build_plan(
+            sample_rem,
+            start=date(2026, 12, 15),
+            exam=date(2026, 12, 24),
+            daily_target=1,
+            review_weekdays=(5, 6),
+        )
+        self.assertTrue(built["feasible"])
+        by_date = {d["date"]: d for d in built["days"]}
+        # Dec 19 (Sat) & Dec 20 (Sun) must be scheduled as review days
+        self.assertEqual(by_date["2026-12-19"]["kind"], "review")
+        self.assertEqual(by_date["2026-12-20"]["kind"], "review")
+        # Multi-day module m2 splits across Dec 16 & Dec 17
+        self.assertEqual(by_date["2026-12-16"]["module_ids"], ["m2"])
+        self.assertEqual(by_date["2026-12-17"]["module_ids"], ["m2"])
+        self.assertIn("day 1 of 2", by_date["2026-12-16"]["note"])
+        self.assertIn("day 2 of 2", by_date["2026-12-17"]["note"])
+
+    def test_cockpit_routes_seed_deadlines_sessions_and_error_log(self) -> None:
+        st_page, _ = self._request("GET", "/frm-part1")
+        self.assertEqual(st_page, 200)
+
+        st_prog, prog = self._request("GET", "/api/frm-part1/progress")
+        self.assertEqual(st_prog, 200)
+        self.assertTrue(prog["deadlines_seeded"])
+        self.assertGreaterEqual(len(prog["deadlines"]), 10)
+        # Registration is already done, so no registration deadline should be seeded
+        self.assertFalse(any("register" in d["title"].lower() for d in prog["deadlines"]))
+
+        # Deleting a seeded deadline stays deleted on subsequent GET /progress
+        first_dl = prog["deadlines"][0]["id"]
+        st_del_dl, _ = self._request("POST", "/api/frm-part1/plan/deadline-delete", {"id": first_dl})
+        self.assertEqual(st_del_dl, 200)
+        _, prog2 = self._request("GET", "/api/frm-part1/progress")
+        self.assertFalse(any(d["id"] == first_dl for d in prog2["deadlines"]))
+
+        # Session logging
+        st_ses, ses_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/session-log",
+            {"minutes": 120, "target_minutes": 120, "date": "2026-12-15", "module_id": "frm-01-qa-01", "module_title": "QA-1"},
+        )
+        self.assertEqual(st_ses, 200)
+        self.assertEqual(ses_res["session"]["minutes"], 120)
+        self.assertEqual(len(ses_res["progress"]["study_sessions"]), 1)
+
+        # Error log CRUD
+        st_add, add_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/error-log-add",
+            {"module_id": "frm-01-qa-01", "topic": "Bayes", "trap": "Forgot base rate", "fix": "Write joint table first"},
+        )
+        self.assertEqual(st_add, 200)
+        err_id = add_res["entry"]["id"]
+        self.assertFalse(add_res["entry"]["resolved"])
+
+        st_tog, tog_res = self._request("POST", "/api/frm-part1/progress/error-log-toggle", {"id": err_id})
+        self.assertEqual(st_tog, 200)
+        self.assertTrue(tog_res["entry"]["resolved"])
+
+        st_del, del_res = self._request("POST", "/api/frm-part1/progress/error-log-delete", {"id": err_id})
+        self.assertEqual(st_del, 200)
+        self.assertEqual(len(del_res["progress"]["error_log"]), 0)
+
+    def test_source_material_crud_and_validation(self) -> None:
+        item_id = "frm-01-qa-01"
+        st_add, add_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/source-add",
+            {"item_id": item_id, "title": "bayes quick note", "content": "P(A|B) = P(B|A)P(A)/P(B)."},
+        )
+        self.assertEqual(st_add, 200)
+        src_id = add_res["source"]["id"]
+        self.assertTrue(add_res["source"]["enabled"])
+
+        md_b64 = base64.b64encode(b"# Covariance Note\nCov(X,Y) = E[XY] - E[X]E[Y].\n").decode("ascii")
+        st_up, up_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/source-add",
+            {"item_id": item_id, "filename": "cov.md", "mime_type": "text/markdown", "data_base64": md_b64},
+        )
+        self.assertEqual(st_up, 200)
+        self.assertEqual(up_res["source"]["kind"], "file")
+        self.assertIn("Cov(X,Y)", up_res["source"]["content"])
+
+        st_upd, upd_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/source-update",
+            {"item_id": item_id, "id": src_id, "title": "bayes updated", "content": "Updated Bayes note."},
+        )
+        self.assertEqual(st_upd, 200)
+        self.assertEqual(upd_res["source"]["title"], "bayes updated")
+
+        st_tog, tog_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/source-toggle",
+            {"item_id": item_id, "id": src_id, "enabled": False},
+        )
+        self.assertEqual(st_tog, 200)
+        self.assertFalse(tog_res["source"]["enabled"])
+
+        st_bad, _ = self._request(
+            "POST",
+            "/api/frm-part1/progress/source-add",
+            {
+                "item_id": item_id,
+                "filename": "payload.exe",
+                "mime_type": "application/octet-stream",
+                "data_base64": base64.b64encode(b"\x00\x01\xff\xfe").decode("ascii"),
+            },
+        )
+        self.assertEqual(st_bad, 400)
+
+        st_pdf, pdf_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/source-add",
+            {
+                "item_id": item_id,
+                "filename": "handout.pdf",
+                "mime_type": "application/pdf",
+                "data_base64": base64.b64encode(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n").decode("ascii"),
+            },
+        )
+        self.assertIn(st_pdf, (400, 412, 503))
+        self.assertIn("Gemini", pdf_res.get("error", ""))
+
+        for sid in (src_id, up_res["source"]["id"]):
+            st_del, _ = self._request("POST", "/api/frm-part1/progress/source-delete", {"item_id": item_id, "id": sid})
+            self.assertEqual(st_del, 200)
+
+    def test_practice_prompts_with_sources_and_filters(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        mod = ctx.curriculum["modules"][0]
+        sys_p, usr_p = prompts.build_practice_prompts(
+            "module",
+            mod,
+            prompts.module_linked_skills(ctx.curriculum, mod),
+            "Module overview text.",
+            4,
+            ctx.manifest,
+            style="calculation",
+            difficulty="exam-hard",
+            focus_prompt="bayes tree updating",
+            existing_stems=["What is the unconditional probability of default?"],
+            user_sources_text="--- user note: bayes ---\nP(A|B) tree example",
+            source_scope="sources_only",
+            error_log_text="- mixed up prior vs posterior",
+        )
+        self.assertIn("difficulty", sys_p)
+        self.assertIn("numerical problem-solving", sys_p)
+        self.assertIn("Set EVERY question to 'exam-hard' difficulty.", sys_p)
+        self.assertIn("bayes tree updating", usr_p)
+        self.assertIn("PRIMARY SOURCE", usr_p)
+        self.assertIn("P(A|B) tree example", usr_p)
+        self.assertNotIn("Target Learning Objectives / Skills:", usr_p)
+        self.assertIn("mixed up prior vs posterior", usr_p)
+        self.assertIn("What is the unconditional probability of default?", usr_p)
+
+    def test_gcal_wanted_events_chapter_titles_and_horizon(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        today = date.today().isoformat()
+        _, plan_res = self._request("POST", "/api/frm-part1/plan/rebuild", {"today": today})
+        wanted = gcal._build_wanted_events(
+            ctx, plan_res["progress"], today=today, study_time="09:00", tz="UTC", horizon_days=14
+        )
+        study_keys = [k for k in wanted if k.startswith("plan:")]
+        self.assertTrue(len(study_keys) >= 1)
+        self.assertTrue(len(study_keys) <= 15)
+        self.assertTrue(any(k.startswith("exam:") for k in wanted))
+        self.assertTrue(any(k.startswith("deadline:") for k in wanted))
+        first_plan_ev = wanted[sorted(study_keys)[0]]
+        self.assertIn("[frm part 1]", first_plan_ev["summary"])
+        self.assertTrue(
+            "Key LOs:" in first_plan_ev["description"] or "review" in first_plan_ev["summary"].lower()
+        )
+
+    def test_ics_calendar_export_endpoint(self) -> None:
+        status, headers, body = self._request_raw("GET", "/api/frm-part1/cal/export.ics?study_time=09:00&horizon_days=30")
+        self.assertEqual(status, 200)
+        self.assertIn("text/calendar", headers.get("Content-Type", ""))
+        ics_text = body.decode("utf-8")
+        self.assertIn("BEGIN:VCALENDAR", ics_text)
+        self.assertIn("[frm part 1] 01.", ics_text)
+        self.assertIn("DUE [frm part 1]:", ics_text)
+        self.assertIn("EXAM: frm part 1", ics_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

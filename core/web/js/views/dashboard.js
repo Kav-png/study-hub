@@ -14,8 +14,54 @@ import {
   renderDataTable,
 } from "../components/ui.js";
 import { appHooks } from "../features/shell.js";
+import { startStudySession, getTodayStudyStats } from "../features/studyTimer.js";
 import { wireNotebookLmTriggers } from "../features/notebooklm.js";
 import { renderMath } from "../math.js";
+
+function todayIsoLocal() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+function findPlannedTodayTarget(nextTarget) {
+  const planDays = state.progress?.study_plan?.days || [];
+  const today = todayIsoLocal();
+  const todayEntry = planDays.find((d) => d.date === today);
+  const readUnits = state.progress?.read_units || {};
+  const modules = state.curriculum?.modules || [];
+  const modById = Object.fromEntries(modules.map((m) => [m.id, m]));
+  if (todayEntry?.module_ids?.length) {
+    for (const mid of todayEntry.module_ids) {
+      const m = modById[mid];
+      if (!m) continue;
+      const unreadUnit = (m.units || []).find((u) => !readUnits[u.id]) || m.units?.[0];
+      if (unreadUnit) {
+        return {
+          moduleId: m.id,
+          moduleTitle: `${String(m.index).padStart(2, "0")}. ${m.title}`,
+          href: `#module/${m.id}/${unreadUnit.id}`,
+          note: todayEntry.note || "",
+        };
+      }
+    }
+  }
+  if (nextTarget?.kind === "unit" && nextTarget.mod) {
+    return {
+      moduleId: nextTarget.mod.id,
+      moduleTitle: `${String(nextTarget.mod.index).padStart(2, "0")}. ${nextTarget.mod.title}`,
+      href: nextTarget.href,
+      note: todayEntry?.kind === "review" ? todayEntry.note : "",
+    };
+  }
+  return {
+    moduleId: "",
+    moduleTitle: nextTarget?.title || "review session",
+    href: nextTarget?.href || "#error-log",
+    note: todayEntry?.note || "",
+  };
+}
 
 export function renderDashboard() {
   const r = computeReadiness();
@@ -72,9 +118,33 @@ export function renderDashboard() {
 
   const masteredCards = Object.values(state.progress.flashcard_status || {}).filter((v) => v === "mastered").length;
   const nextTarget = findNextStudyTarget();
+  const dailyTargetMin = Number(state.subject?.daily_study_minutes || 0);
+  const studyStats = getTodayStudyStats();
+  const sessionTarget = findPlannedTodayTarget(nextTarget);
+  const timerStateRaw = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(`study_hub_timer_${state.slug}`) || "null");
+    } catch {
+      return null;
+    }
+  })();
+  const timerActive = Boolean(timerStateRaw?.running || Number(timerStateRaw?.elapsedSec || 0) > 0);
+  const streakMetaHtml =
+    dailyTargetMin > 0
+      ? `<div class="dash-session-meta">
+           <span>today: <strong>${studyStats.todayMinutes}/${dailyTargetMin} min</strong></span>
+           <span>streak: <strong>${studyStats.streakDays}d</strong></span>
+           <span>logged: <strong>${(studyStats.totalMinutes / 60).toFixed(1)}h</strong></span>
+         </div>`
+      : "";
+
+  const startSessionBtnHtml =
+    dailyTargetMin > 0
+      ? `<button type="button" id="startTodaySessionBtn" class="btn btn-sm btn-primary">${lucide("play", 12)} ${timerActive ? "resume 2h session" : `start today's ${Math.round(dailyTargetMin / 60) || dailyTargetMin}${dailyTargetMin >= 60 ? "h" : "m"} session`}</button>`
+      : "";
 
   const nextHtml = !nextTarget
-    ? `<div class="start-next-panel"><div class="start-next-meta">all modules completed — review the knowledge graph.</div></div>`
+    ? `<div class="start-next-panel"><div class="start-next-meta">all modules completed — review the knowledge graph.</div>${streakMetaHtml}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">${startSessionBtnHtml}<a href="#error-log" class="btn btn-sm btn-ghost">${lucide("alert-triangle", 12)} error log</a></div></div>`
     : nextTarget.kind === "unit"
     ? `
       <div class="start-next-panel">
@@ -88,10 +158,13 @@ export function renderDashboard() {
             <div class="progress-fill fill-accent" style="width:${Math.round((nextTarget.readCount / Math.max(1, nextTarget.totalUnits)) * 100)}%"></div>
           </div>
           <div style="font-size:11.5px;color:var(--text-muted);">${nextTarget.readCount}/${nextTarget.totalUnits} units read in this module</div>
+          ${streakMetaHtml}
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px;">
-          <a href="${nextTarget.href}" class="btn btn-sm btn-primary">${lucide("play", 12)} ${nextTarget.cta} ${lucide("arrow-right", 12)}</a>
+          ${startSessionBtnHtml}
+          <a href="${nextTarget.href}" class="btn btn-sm ${dailyTargetMin > 0 ? "" : "btn-primary"}">${lucide("book-open", 12)} ${nextTarget.cta} ${lucide("arrow-right", 12)}</a>
           <a href="#module/${nextTarget.mod.id}/assessment-studio" class="btn btn-sm btn-ghost">mcqs & flashcards</a>
+          ${dailyTargetMin > 0 ? `<a href="#error-log" class="btn btn-sm btn-ghost">${lucide("alert-triangle", 12)} error log</a>` : ""}
         </div>
       </div>`
     : `
@@ -102,9 +175,11 @@ export function renderDashboard() {
           </div>
           <div class="start-next-title">${escapeHtml(nextTarget.title)}</div>
           <div class="start-next-meta">${escapeHtml(nextTarget.sub)} · all reading done</div>
+          ${streakMetaHtml}
         </div>
-        <div style="display:flex;gap:8px;margin-top:6px;">
-          <a href="${nextTarget.href}" class="btn btn-sm btn-primary">${lucide("list-checks", 12)} ${nextTarget.cta} ${lucide("arrow-right", 12)}</a>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+          ${startSessionBtnHtml}
+          <a href="${nextTarget.href}" class="btn btn-sm ${dailyTargetMin > 0 ? "" : "btn-primary"}">${lucide("list-checks", 12)} ${nextTarget.cta} ${lucide("arrow-right", 12)}</a>
         </div>
       </div>`;
 
@@ -287,6 +362,10 @@ export function renderDashboard() {
       appHooks.renderAll();
       showToast("re-read recorded — retention refreshed");
     });
+  });
+
+  document.getElementById("startTodaySessionBtn")?.addEventListener("click", () => {
+    startStudySession(sessionTarget);
   });
 
   document.getElementById("tocRail").classList.add("hidden");

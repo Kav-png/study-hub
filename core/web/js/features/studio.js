@@ -35,7 +35,8 @@ function renderMcqTabHtml(itemId, item) {
         <strong style="color:var(--text-primary);">${mcqs.length}</strong> questions · ${answeredCount} answered
       </span>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" id="genMcqsBtn" class="btn btn-sm btn-primary">${lucide("sparkles", 12)} generate 6 mcqs</button>
+        <a href="#module/${escapeHtml(itemId)}/sec-sources" class="btn btn-sm btn-ghost">${lucide("file-text", 12)} upload notes &amp; options</a>
+        <button type="button" id="genMcqsBtn" class="btn btn-sm btn-primary">${lucide("sparkles", 12)} add 6 mcqs</button>
         <button type="button" id="resetMcqBtn" class="btn btn-sm btn-ghost">${lucide("rotate-ccw", 12)} reset</button>
       </div>
     </div>
@@ -279,18 +280,18 @@ export function wireAssessmentStudio(itemId, item) {
     try {
       const res = await api("/api/gemini/generate-practice", {
         method: "POST",
-        body: JSON.stringify({ item_id: itemId, mode: "mcq", count: 6 }),
+        body: JSON.stringify({ item_id: itemId, mode: "mcq", count: 6, replace: false }),
       });
       state.progress = res.progress;
       refreshUsage(renderSidebar);
       rerenderStudioOnly();
-      showToast(`added ${res.added.length} exam mcqs`);
+      showToast(`added ${res.added.length} exam mcqs on top`);
     } catch (err) {
       showToast(err.message);
       const b = document.getElementById("genMcqsBtn");
       if (b) {
         b.disabled = false;
-        b.innerHTML = `${lucide("sparkles", 12)} generate 6 mcqs`;
+        b.innerHTML = `${lucide("sparkles", 12)} add 6 mcqs`;
       }
     } finally {
       state.busyGen = false;

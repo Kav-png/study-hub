@@ -29,17 +29,57 @@ def _ask_json(api_key: str, sys_p: str, user_p: str, *, action: str, subject: st
     return call_gemini_json(error_prefix=err, api_key=api_key, model=model, system_instruction=sys_p, contents=_user_msg(user_p), temperature=temp, action=action, subject=subject, item_id=item_id, item_title=item_title), model
 
 
+def _gather_user_sources_text(prog: dict[str, Any], item_id: str, max_chars: int = 14000) -> str:
+    parts: list[str] = []
+    sources = [s for s in ((prog.get("source_materials") or {}).get(item_id) or []) if isinstance(s, dict) and s.get("enabled", True)]
+    used = 0
+    for src in sources:
+        title = str(src.get("title") or "uploaded material").strip()
+        content = str(src.get("content") or "").strip()
+        if not content:
+            continue
+        block = f"### {title}\n{content}"
+        if used + len(block) > max_chars:
+            remain = max(0, max_chars - used)
+            if remain > 120:
+                parts.append(block[:remain])
+            break
+        parts.append(block)
+        used += len(block) + 2
+    personal_note = str((prog.get("notes") or {}).get(item_id) or "").strip()
+    if personal_note and used < max_chars:
+        note_block = f"### Personal Notes\n{personal_note[:max(0, max_chars - used)]}"
+        parts.append(note_block)
+    return "\n\n".join(parts)
+
+
+def _gather_item_error_log_text(prog: dict[str, Any], item_id: str, max_items: int = 10) -> str:
+    entries = [e for e in (prog.get("error_log") or []) if isinstance(e, dict) and not e.get("resolved")]
+    matched = [e for e in entries if e.get("module_id") == item_id]
+    if len(matched) < 3:
+        matched.extend(e for e in entries if e.get("module_id") != item_id)
+    lines = []
+    for e in matched[:max_items]:
+        topic = f"[{e.get('topic')}] " if e.get("topic") else ""
+        lines.append(f"- {topic}Trap: {e.get('trap', '')} | Fix: {e.get('fix', '')}")
+    return "\n".join(lines)
+
+
 def handle_chat(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key("No GEMINI_API_KEY configured. Open Settings to add your Gemini API key, or use the Copy Prompt tab.")
     short = str(ctx.manifest.get("short_name") or ctx.slug)
     item_id, user_msg = _s(body, "item_id"), _s(body, "message") or f"Start my interactive {short} mastery review for this topic. Ask me Question 1 now."
     kind, item = require_item(ctx.curriculum, item_id)
-    history = [] if bool(body.get("reset")) else list(load_progress(ctx.progress_path)["chats"].get(item_id) or [])
+    prog_now = load_progress(ctx.progress_path)
+    history = [] if bool(body.get("reset")) else list(prog_now["chats"].get(item_id) or [])
     history.append({"role": "user", "text": user_msg, "ts": utc_now()})
     contents = [{"role": "model" if t["role"] == "model" else "user", "parts": [{"text": t["text"]}]} for t in history[-20:]]
+    sys_prompt = build_tutor_prompt(ctx.curriculum, kind, item, ctx.manifest)
+    if user_src := _gather_user_sources_text(prog_now, item_id, max_chars=8000):
+        sys_prompt += f"\n\nLearner Uploaded/Pasted Reference Notes:\n{user_src}"
     try:
         reply = call_gemini_api(
-            api_key=api_key, model=load_config()["model"], system_instruction=build_tutor_prompt(ctx.curriculum, kind, item, ctx.manifest),
+            api_key=api_key, model=load_config()["model"], system_instruction=sys_prompt,
             contents=contents, json_mode=False, temperature=0.5, action="chat", subject=ctx.slug, item_id=item_id, item_title=item["title"],
         )
     except RuntimeError as exc:
@@ -87,25 +127,80 @@ def handle_grade(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
 def handle_generate_practice(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
     item_id, mode = _s(body, "item_id"), _s(body, "mode", "mcq").lower()
-    count, replace = max(3, min(10, int(body.get("count") or 6))), bool(body.get("replace"))
+    count, replace = max(3, min(15, int(body.get("count") or 6))), bool(body.get("replace"))
+    style = _s(body, "style", "exam_mix").lower()
+    if style not in ("exam_mix", "calculation", "conceptual", "formulas"):
+        style = "exam_mix"
+    difficulty = _s(body, "difficulty", "mixed").lower()
+    if difficulty not in ("mixed", "foundation", "applied", "exam-hard"):
+        difficulty = "mixed"
+    source_scope = _s(body, "source_scope", "all").lower()
+    if source_scope not in ("all", "sources_only", "curriculum_only"):
+        source_scope = "all"
+    focus_prompt = _s(body, "focus_prompt")[:400]
+    include_error_log = bool(body.get("include_error_log"))
+
     kind, item = require_item(ctx.curriculum, item_id)
+    prog_now = load_progress(ctx.progress_path)
     skills, context_text = gather_item_context(ctx.curriculum, kind, item)
-    sys_p, user_p = build_practice_prompts(mode, item, skills, context_text, count, ctx.manifest)
+    user_src = "" if source_scope == "curriculum_only" else _gather_user_sources_text(prog_now, item_id, max_chars=14000)
+    if source_scope == "sources_only" and not user_src.strip():
+        raise ApiError(HTTPStatus.BAD_REQUEST, "upload or paste study material first, or switch source scope to 'my notes + LOs'.")
+
+    error_log_text = _gather_item_error_log_text(prog_now, item_id) if include_error_log else ""
+    existing_custom = list((prog_now.get("custom_mcqs") or {}).get(item_id) or [])
+    existing_stems = [
+        s for s in (
+            [_s(q, "question") for q in (item.get("quiz_questions") or [])]
+            + ([_s(q, "question") for q in existing_custom] if not replace else [])
+        ) if s
+    ]
+
+    sys_p, user_p = build_practice_prompts(
+        mode, item, skills, context_text, count, ctx.manifest,
+        style=style,
+        difficulty=difficulty,
+        focus_prompt=focus_prompt,
+        existing_stems=existing_stems,
+        user_sources_text=user_src,
+        source_scope=source_scope,
+        error_log_text=error_log_text,
+    )
     ts_tag = datetime.now(timezone.utc).strftime("%H%M%S")
     default_skill = str(ctx.manifest.get("short_name") or ctx.slug)
 
     if mode == "flashcards":
         parsed, _ = _ask_json(api_key, sys_p, user_p, action="generate_flashcards", subject=ctx.slug, item_id=item_id, item_title=item["title"], temp=0.5, err="failed to generate flashcards")
         added = [{"id": f"gfc-{item_id}-{ts_tag}-{i}", "front": f, "back": b, "tag": _s(c, "tag", "gemini"), "generated": True} for i, c in enumerate(parsed.get("flashcards") or [], 1) if (f := _s(c, "front")) and (b := _s(c, "back"))]
-        prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_flashcards"].__setitem__(item_id, (([] if replace else list(p["custom_flashcards"].get(item_id) or [])) + added)[-30:]))
+        prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_flashcards"].__setitem__(item_id, (([] if replace else list(p["custom_flashcards"].get(item_id) or [])) + added)[-40:]))
         return {"added": added, "progress": prog}
 
     parsed, _ = _ask_json(api_key, sys_p, user_p, action="generate_mcq", subject=ctx.slug, item_id=item_id, item_title=item["title"], temp=0.45, err="failed to generate mcqs")
-    added_qs = [
-        {"id": f"gmcq-{item_id}-{ts_tag}-{i}", "question": stem, "choices": ch[:4], "correct_index": max(0, min(len(ch) - 1, int(q.get("correct_index") or 0))), "explanation": _s(q, "explanation"), "skill": _s(q, "skill", default_skill)}
-        for i, q in enumerate(parsed.get("questions") or [], 1) if (stem := _s(q, "question")) and len(ch := clean_str_list(q.get("choices"))) >= 3
-    ]
-    prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_mcqs"].__setitem__(item_id, (([] if replace else list(p["custom_mcqs"].get(item_id) or [])) + added_qs)[-24:]))
+    seen_stems = list(existing_stems)
+    added_qs: list[dict[str, Any]] = []
+    for i, q in enumerate(parsed.get("questions") or [], 1):
+        stem = _s(q, "question")
+        ch = clean_str_list(q.get("choices"))
+        if not stem or len(ch) < 3:
+            continue
+        if _is_near_duplicate(stem, seen_stems):
+            continue
+        seen_stems.append(stem)
+        q_diff = d if (d := _s(q, "difficulty", difficulty if difficulty != "mixed" else "applied").lower()) in ("foundation", "applied", "exam-hard") else "applied"
+        added_qs.append({
+            "id": f"gmcq-{item_id}-{ts_tag}-{i}",
+            "question": stem,
+            "choices": ch[:4],
+            "correct_index": max(0, min(len(ch) - 1, int(q.get("correct_index") or 0))),
+            "difficulty": q_diff,
+            "style": style,
+            "from_sources": bool(user_src),
+            "explanation": _s(q, "explanation"),
+            "skill": _s(q, "skill", default_skill),
+        })
+    if not added_qs:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned only duplicate or invalid questions — try adjusting your focus or generating again.")
+    prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_mcqs"].__setitem__(item_id, (([] if replace else list(p["custom_mcqs"].get(item_id) or [])) + added_qs)[-60:]))
     return {"added": added_qs, "progress": prog}
 
 
@@ -335,6 +430,8 @@ def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         ctx.curriculum, mod, unit, len(target_points), prior,
         dict(uq_snap.get("concept_stats") or {}), ctx.manifest, target_points=target_points,
     )
+    if user_src := _gather_user_sources_text(prog_now, mod["id"], max_chars=8000):
+        user_p += f"\n\nLearner Uploaded/Pasted Notes (incorporate into realistic applied questions):\n{user_src}"
     parsed, model = _ask_json(api_key, sys_p, user_p, action="generate_unit_mcq", subject=ctx.slug, item_id=mod["id"], item_title=f"{mod['title']} · u{unit['index']} {unit['title']}", temp=0.45, err="failed to generate unit questions")
 
     ts, batch_id = utc_now(), f"ub-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
@@ -401,6 +498,8 @@ def handle_generate_checklist_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, 
     ))
 
     sys_p, user_p = build_checklist_mcq_prompts(ctx.curriculum, mod, target_points, prior, ctx.manifest)
+    if user_src := _gather_user_sources_text(prog_now, module_id, max_chars=8000):
+        user_p += f"\n\nLearner Uploaded/Pasted Notes (incorporate into realistic applied questions):\n{user_src}"
     parsed, model = _ask_json(
         api_key, sys_p, user_p, action="generate_checklist_mcq", subject=ctx.slug,
         item_id=module_id, item_title=f"{mod['title']} · master checklist"[:120], temp=0.45,
@@ -436,6 +535,10 @@ def handle_quick_learn(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
     scope, target_id, module_id = _s(body, "scope", "unit").lower(), _s(body, "target_id"), _s(body, "module_id")
     sys_p, user_p, title, usage_id = build_quick_learn_prompts(ctx.curriculum, scope, target_id, module_id, ctx.manifest)
+    prog_now = load_progress(ctx.progress_path)
+    src_item_id = module_id if scope == "unit" and module_id else target_id
+    if user_src := _gather_user_sources_text(prog_now, src_item_id, max_chars=8000):
+        user_p += f"\n\nLearner Uploaded/Pasted Notes:\n{user_src}"
     parsed, model = _ask_json(api_key, sys_p, user_p, action=f"quick_learn_{scope}", subject=ctx.slug, item_id=usage_id, item_title=title, temp=0.3, err="failed to generate quick learn summary")
     ql = {
         "scope": scope, "target_id": target_id, "title": title, "tldr": _s(parsed, "tldr"),

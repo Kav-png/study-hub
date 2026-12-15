@@ -387,9 +387,6 @@ export function mountObjectiveToc(page, obj) {
     </div>
     <div class="toc-3d-stage" id="tocStage">
       <div class="toc-title">on this page</div>
-      <a href="#module/${mod.id}/sec-master-checklist" class="toc-link toc-item-3d" data-toc-section="sec-master-checklist">
-        ${lucide("list-checks", 12)} <span class="toc-link-text">master checklist</span>
-      </a>
       ${sections
         .map(
           (s) =>
@@ -466,9 +463,6 @@ export function mountStudyNotesToc(page, activePath) {
     </div>
     <div class="toc-3d-stage" id="tocStage">
       <div class="toc-title">on this page</div>
-      <a href="#module/${mod.id}/sec-master-checklist" class="toc-link toc-item-3d" data-toc-section="sec-master-checklist">
-        ${lucide("list-checks", 12)} <span class="toc-link-text">master checklist</span>
-      </a>
       ${sections
         .map(
           (s) =>

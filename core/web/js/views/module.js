@@ -12,6 +12,7 @@ import { renderUnitQuizHtml, wireAllUnitQuizzes } from "../features/unitQuiz.js"
 import { renderModuleChecklistHtml, wireModuleChecklist } from "../features/moduleChecklist.js";
 import { applyModuleTextHighlights, openHighlightsModal } from "../features/highlights.js";
 import { renderAssessmentStudioHtml, wireAssessmentStudio, wireNotesAutosave } from "../features/studio.js";
+import { renderSourceMaterialsHtml, wireSourceMaterials } from "../features/sourceMaterials.js";
 import { celebrateCompletion } from "../features/celebration.js";
 import { readUnit, readTopic, syncReadButtons } from "../features/readAloud.js";
 import { mountModuleToc, syncTocReadState } from "../features/tocDock.js";
@@ -169,6 +170,8 @@ export function renderModulePage(modId) {
   const nextMod = idx < state.curriculum.modules.length - 1 ? state.curriculum.modules[idx + 1] : null;
 
   const videoMetaLookup = new Map();
+  const checkedSkills = state.progress.checked_skills || {};
+  const modErrors = (state.progress.error_log || []).filter((e) => e.module_id === mod.id && !e.resolved);
   const snPath = (state.studyNotes?.paths || []).find((p) => (p.modules || []).some((m) => m.module_id === mod.id));
   const page = document.getElementById("pageContainer");
   page.innerHTML = `
@@ -233,6 +236,7 @@ export function renderModulePage(modId) {
       <button type="button" id="exportPdfBtn" class="btn btn-sm" title="save module as pdf for offline reading">
         ${lucide("download", 12)} <span>export pdf</span>
       </button>
+      <a href="#module/${mod.id}/sec-sources" class="btn btn-sm" title="upload notes or paste excerpts and generate custom mcqs">${lucide("file-text", 12)} <span>upload notes &amp; gen qs</span></a>
       <a href="#module/${mod.id}/sec-master-checklist" class="btn btn-sm" title="combined learning-objective checklist across all units">${lucide("list-checks", 12)} <span>master checklist</span></a>
       <a href="#module/${mod.id}/assessment-studio" class="btn btn-sm">${lucide("list-checks", 12)} mcqs & flashcards</a>
       <a href="#graph/${mod.id}" class="btn btn-sm">${lucide("share-2", 12)} open in graph</a>
@@ -286,6 +290,34 @@ export function renderModulePage(modId) {
             ${isContent ? `<div data-ql-host="${u.id}" data-ql-scope="unit" data-ql-mod="${mod.id}">${renderQuickLearnSheetHtml("unit", u.id, mod.id)}</div>` : ""}
             ${isContent ? `<div data-tb-host="${u.id}">${renderTextbookSheetHtml(u.id, mod.id)}</div>` : ""}
             ${
+              Array.isArray(u.lo_items) && u.lo_items.length
+                ? (() => {
+                    const doneLo = u.lo_items.filter((lo) => checkedSkills[lo.skill_key]).length;
+                    return `
+                      <div class="lo-checklist-wrap" data-lo-wrap="${escapeHtml(u.id)}">
+                        <div class="lo-checklist-head">
+                          <span class="inline-icon-row">${lucide("target", 13)} <strong>official learning objectives</strong></span>
+                          <span class="weight-tag lo-checklist-count" data-lo-count="${escapeHtml(u.id)}">${doneLo}/${u.lo_items.length}</span>
+                        </div>
+                        <div class="lo-checklist-items">
+                          ${u.lo_items
+                            .map((lo) => {
+                              const isChecked = Boolean(checkedSkills[lo.skill_key]);
+                              const verb = String(lo.verb || "explain").toLowerCase();
+                              return `
+                                <label class="skill-todo lo-todo ${isChecked ? "done" : ""}">
+                                  <input type="checkbox" data-lo-skill-key="${escapeHtml(lo.skill_key)}" data-lo-unit="${escapeHtml(u.id)}" ${isChecked ? "checked" : ""} />
+                                  <span class="lo-verb-tag lo-verb-${escapeHtml(verb)}">${escapeHtml(verb)}</span>
+                                  <span class="lo-item-text">${escapeHtml(lo.text)}</span>
+                                </label>`;
+                            })
+                            .join("")}
+                        </div>
+                      </div>`;
+                  })()
+                : ""
+            }
+            ${
               u.sections?.length
                 ? `<div class="lesson-steps">
                     ${u.sections
@@ -316,10 +348,39 @@ export function renderModulePage(modId) {
       })
       .join("")}
 
+    <div id="sec-sources" data-sources-host="${mod.id}">${renderSourceMaterialsHtml(mod.id, mod)}</div>
+
     <div class="notes-section" id="sec-notes">
       <h3>${lucide("pencil", 14)} study notes</h3>
       <textarea id="personalNotesInput" class="notes-textarea" placeholder="jot down commands, gotchas, or key concepts…">${escapeHtml(noteVal)}</textarea>
     </div>
+
+    <details class="mod-errlog-box" ${modErrors.length ? "open" : ""}>
+      <summary>
+        <span class="inline-icon-row">${lucide("alert-triangle", 13)} <span>log a mistake (error log)</span> <span class="weight-tag">${modErrors.length} open</span></span>
+        <a href="#error-log" class="btn btn-sm btn-ghost">full error log ${lucide("arrow-right", 11)}</a>
+      </summary>
+      <form id="modErrLogForm" class="errlog-form" style="margin-top:10px;">
+        <div class="errlog-form-row">
+          <input id="modErrTopic" class="text-input raw-case" type="text" placeholder="topic / formula (optional)" maxlength="140" />
+          <input id="modErrTrap" class="text-input raw-case" type="text" placeholder="what went wrong / trap" maxlength="400" required />
+          <input id="modErrFix" class="text-input raw-case" type="text" placeholder="1-line fix rule" maxlength="400" required />
+          <button type="submit" class="btn btn-sm btn-primary">${lucide("plus", 12)} save</button>
+        </div>
+      </form>
+      ${
+        modErrors.length
+          ? `<div class="mod-errlog-mini">
+              ${modErrors
+                .slice(0, 5)
+                .map(
+                  (e) => `<div class="mod-errlog-mini-row raw-case"><strong>${escapeHtml(e.topic || "trap")}:</strong> ${escapeHtml(e.trap)} &rarr; <span>${escapeHtml(e.fix)}</span></div>`
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+    </details>
 
     ${renderAssessmentStudioHtml(mod.id, mod, "module")}
 
@@ -442,6 +503,65 @@ export function renderModulePage(modId) {
   wireMarkdownInteractions(page);
   wireNotesAutosave(mod.id);
   wireAssessmentStudio(mod.id, mod);
+  wireSourceMaterials(page, mod.id, mod, {
+    onQuestionsGenerated: () => {
+      const studioEl = document.getElementById("assessment-studio");
+      if (!studioEl) return;
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderAssessmentStudioHtml(mod.id, mod, "module");
+      studioEl.replaceWith(tmp.firstElementChild);
+      wireAssessmentStudio(mod.id, mod);
+      renderMath(document.getElementById("assessment-studio"));
+    },
+  });
+
+  page.querySelectorAll("[data-lo-skill-key]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const key = cb.getAttribute("data-lo-skill-key");
+      const unitId = cb.getAttribute("data-lo-unit");
+      const checked = cb.checked;
+      cb.closest(".skill-todo")?.classList.toggle("done", checked);
+      state.progress = await api("/api/progress/skill-check", {
+        method: "POST",
+        body: JSON.stringify({ key, checked }),
+      });
+      const wrap = page.querySelector(`[data-lo-wrap="${CSS.escape(unitId)}"]`);
+      const allCbs = wrap ? [...wrap.querySelectorAll("[data-lo-skill-key]")] : [];
+      const doneCnt = allCbs.filter((el) => el.checked).length;
+      const badge = page.querySelector(`[data-lo-count="${CSS.escape(unitId)}"]`);
+      if (badge) badge.textContent = `${doneCnt}/${allCbs.length}`;
+      renderSidebar();
+      if (checked && allCbs.length > 0 && doneCnt === allCbs.length) {
+        celebrateCompletion({ level: "unit", originEl: cb, message: "all unit learning objectives checked" });
+      }
+    });
+  });
+
+  document.getElementById("modErrLogForm")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const topic = document.getElementById("modErrTopic")?.value.trim() || "";
+    const trap = document.getElementById("modErrTrap")?.value.trim() || "";
+    const fix = document.getElementById("modErrFix")?.value.trim() || "";
+    if (!trap || !fix) return;
+    try {
+      const res = await api("/api/progress/error-log-add", {
+        method: "POST",
+        body: JSON.stringify({
+          module_id: mod.id,
+          module_title: `${String(mod.index).padStart(2, "0")}. ${mod.title}`,
+          domain_id: mod.domain_id || "",
+          topic,
+          trap,
+          fix,
+        }),
+      });
+      state.progress = res.progress;
+      showToast("saved to error log");
+      renderModulePage(mod.id);
+    } catch (err) {
+      showToast(err.message || "failed to save rule");
+    }
+  });
 
   const gradeProofCb = async (prob, answerText) => {
     const res = await api("/api/gemini/grade-proof", {

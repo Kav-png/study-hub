@@ -20,7 +20,7 @@ export function registerAppHooks(hooks) {
 export function parseHash() {
   const parts = (location.hash || "#dashboard").replace(/^#/, "").split("/").filter(Boolean);
   const view = parts[0] || "dashboard";
-  if (["dashboard", "skills", "deadlines", "calendar", "usage"].includes(view)) return { view, id: null, anchor: null };
+  if (["dashboard", "skills", "deadlines", "calendar", "error-log", "usage"].includes(view)) return { view, id: null, anchor: null };
   if (view === "graph") return { view: "graph", id: parts[1] || null, anchor: null };
   if (view === "study-notes") return { view, id: parts[1] || null, anchor: parts[2] || null };
   if ((view === "objective" || view === "module") && parts[1]) {
@@ -76,6 +76,7 @@ export function renderSidebar() {
     0
   );
 
+  const openErrors = (state.progress?.error_log || []).filter((e) => !e.resolved).length;
   const topLinks = [
     ["dashboard", "layout-dashboard", "dashboard", ""],
     ...(studyPaths.length
@@ -83,6 +84,7 @@ export function renderSidebar() {
       : []),
     ["deadlines", "clock", "deadlines", state.subject?.exam_date ? `<span class="weight-tag">${escapeHtml(state.subject.exam_date.slice(5))}</span>` : ""],
     ["calendar", "calendar", "calendar", ""],
+    ["error-log", "alert-triangle", "error log", openErrors > 0 ? `<span class="weight-tag">${openErrors}</span>` : ""],
     ["graph", "share-2", "knowledge graph", ""],
     ["skills", "clipboard-list", "skills measured", ""],
     ["usage", "activity", "api & usage", usageReqs > 0 ? `<span class="weight-tag">${escapeHtml(formatUsd(usageCost))}</span>` : ""],
@@ -204,6 +206,7 @@ export function renderBreadcrumbs() {
     dashboard: ["layout-dashboard", "dashboard", false],
     deadlines: ["clock", "deadlines", true],
     calendar: ["calendar", "calendar", true],
+    "error-log": ["alert-triangle", "error log", true],
     graph: ["share-2", "knowledge graph", true],
     skills: ["clipboard-list", "skills measured", true],
     usage: ["activity", "api & usage", true],

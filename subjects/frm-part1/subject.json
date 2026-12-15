@@ -1,0 +1,138 @@
+{
+  "slug": "frm-part1",
+  "short_name": "frm part 1",
+  "title": "frm part 1 cockpit",
+  "readiness_title": "frm part 1 exam readiness",
+  "subtitle": "garp 2027 financial risk manager part i — 2h/day active-reading cockpit across all 62 chapters",
+  "category": "certification",
+  "badge": "garp 2027",
+  "icon": "trending-up",
+  "accent": "#ff9f0a",
+  "hero_gradient": "radial-gradient(circle at 72% 24%, rgba(255, 159, 10, 0.30), rgba(100, 210, 255, 0.10) 38%, rgba(20, 20, 24, 0.96) 76%)",
+  "order": 0,
+  "exam_date": "2027-05-08",
+  "daily_target": 1,
+  "daily_study_minutes": 120,
+  "exam_duration_minutes": 240,
+  "review_weekdays": [5, 6],
+  "pace_target_sec": 144,
+  "example_label": "on the frm exam",
+  "images_dir": "images",
+  "question_styles": ["mcq", "numerical"],
+  "session_phases": [
+    { "label": "warm-up", "minutes": 5, "cue": "skim yesterday's 1-page sheet & last 5 error-log rules" },
+    { "label": "lo scan", "minutes": 5, "cue": "check calculate vs compare/explain verbs below" },
+    { "label": "active read", "minutes": 40, "cue": "1-subheading look-away summary + ask direction, breaking point & garp trap" },
+    { "label": "examples", "minutes": 20, "cue": "cover solutions & re-solve every example on ti ba ii plus pro" },
+    { "label": "break", "minutes": 5, "cue": "step away from desk before timed questions" },
+    { "label": "timed mcqs", "minutes": 30, "cue": "10-12 closed-book questions (~2.5m each); mark ? on guesses" },
+    { "label": "error log", "minutes": 15, "cue": "debrief every miss & ? guess; add 1-line fix rule below" }
+  ],
+  "default_deadlines": [
+    {
+      "id": "frm-dl-calc",
+      "title": "order & set up ti ba ii plus pro (aos + dec=9)",
+      "date": "2026-12-18",
+      "time": "18:00",
+      "note": "set 2nd FORMAT -> DEC=9 and Chn -> AOS so chained formulas never miscalculate"
+    },
+    {
+      "id": "frm-dl-psi-early",
+      "title": "book preferred may psi exam slot early",
+      "date": "2027-01-15",
+      "time": "10:00",
+      "note": "aim for may 12-13 tail of the may 8-13 window for extra review days"
+    },
+    {
+      "id": "frm-dl-qa-mock",
+      "title": "book 2 (qa) mini-mock — 45 timed questions",
+      "date": "2027-01-10",
+      "time": "10:00",
+      "note": "verify qa-1 to qa-15 timing and error-log fixes before starting fmp"
+    },
+    {
+      "id": "frm-dl-fmp-mock",
+      "title": "book 3 (fmp) mini-mock — 50 timed questions",
+      "date": "2027-02-14",
+      "time": "10:00",
+      "note": "test futures, fx parity, options, bonds, mbs & swaps under time pressure"
+    },
+    {
+      "id": "frm-dl-vrm-mock",
+      "title": "book 4 (vrm) mini-mock — 50 timed questions",
+      "date": "2027-03-21",
+      "time": "10:00",
+      "note": "test var/es, ewma/garch, credit risk, dv01/kr01, binomial trees, bsm & greeks"
+    },
+    {
+      "id": "frm-dl-frm-mock",
+      "title": "book 1 (frm) mini-mock — 40 timed questions",
+      "date": "2027-04-04",
+      "time": "10:00",
+      "note": "check capm/apt calculations, financial disasters & garp code of conduct traps"
+    },
+    {
+      "id": "frm-dl-mock-1",
+      "title": "full mock exam #1 (4h timed, 100 mcqs)",
+      "date": "2027-04-11",
+      "time": "09:00",
+      "note": "cleared approved calculator only; follow with full error-log debrief"
+    },
+    {
+      "id": "frm-dl-mock-2",
+      "title": "full mock exam #2 (4h timed, 100 mcqs)",
+      "date": "2027-04-17",
+      "time": "09:00",
+      "note": "target <= 2.2 min/question average and fix top 3 weak topics"
+    },
+    {
+      "id": "frm-dl-psi-cutoff",
+      "title": "hard deadline: schedule/confirm psi exam date",
+      "date": "2027-04-23",
+      "time": "17:00",
+      "note": "official garp scheduling cutoff for may 2027 exam window"
+    },
+    {
+      "id": "frm-dl-garp-mock-1",
+      "title": "garp official practice exam #1 (4h timed)",
+      "date": "2027-04-24",
+      "time": "09:00",
+      "note": "simulate real exam conditions; debrief q1-100 across sun-mon"
+    },
+    {
+      "id": "frm-dl-garp-mock-2",
+      "title": "garp official practice exam #2 (4h timed)",
+      "date": "2027-05-01",
+      "time": "09:00",
+      "note": "final full-length calibration; sweep error log all week"
+    },
+    {
+      "id": "frm-dl-exam-window",
+      "title": "frm part i exam window opens (may 8-13)",
+      "date": "2027-05-08",
+      "time": "08:00",
+      "note": "bring valid passport/license, printed appointment email, cleared ti ba ii plus pro"
+    }
+  ],
+  "ai_persona": {
+    "role": "GARP Certified Financial Risk Manager (FRM Part I) 2027 exam coach",
+    "focus": "quantitative analysis, financial markets and products, valuation and risk models, foundations of risk management, TI BA II Plus Pro workflows, and GARP conceptual distractors",
+    "distractor_hint": "subtle sign/compounding errors, 1-tail vs 2-tail VaR z-scores, model breaking points, and least-accurate qualitative traps",
+    "example_field_hint": "concrete risk management calculation or TI BA II Plus Pro keystroke setup with KaTeX formulas"
+  },
+  "concept_hubs": [
+    { "id": "concept-prob-stats", "label": "probability & distributions", "keywords": ["probability", "bayes", "random variable", "binomial", "poisson", "normal", "lognormal", "moment", "quantile"] },
+    { "id": "concept-reg-ts", "label": "regression & time series", "keywords": ["hypothesis", "regression", "ols", "heteroskedasticity", "multicollinearity", "arma", "stationary", "unit root", "monte carlo", "machine learning"] },
+    { "id": "concept-derivs", "label": "derivatives & hedging", "keywords": ["forward", "futures", "swap", "option", "put-call", "hedg", "clearing", "ccp", "margin", "exotic", "arbitrage"] },
+    { "id": "concept-rates-fi", "label": "fixed income & rates", "keywords": ["bond", "duration", "convexity", "dv01", "kr01", "spot rate", "yield", "mbs", "mortgage", "repo", "treasury", "term structure"] },
+    { "id": "concept-var-vol", "label": "var & volatility", "keywords": ["var", "expected shortfall", "coherent", "ewma", "garch", "volatility", "delta-normal", "historical simulation"] },
+    { "id": "concept-credit-op", "label": "credit & operational risk", "keywords": ["credit", "default", "hazard", "vasicek", "creditmetrics", "copula", "operational", "stress test", "country risk", "sovereign"] },
+    { "id": "concept-portfolio", "label": "portfolio theory & capm", "keywords": ["capm", "apt", "multifactor", "sharpe", "treynor", "jensen", "sortino", "information ratio", "beta", "efficient frontier"] },
+    { "id": "concept-gov-crisis", "label": "governance & crises", "keywords": ["governance", "erm", "risk appetite", "disaster", "crisis", "barings", "ltcm", "enron", "code of conduct", "securitization"] }
+  ],
+  "links": [
+    { "label": "garp study materials", "url": "https://www.garp.org/frm/study-materials" },
+    { "label": "garp exam logistics", "url": "https://www.garp.org/frm/exam-logistics" },
+    { "label": "garp code of conduct", "url": "https://www.garp.org/code-of-conduct" }
+  ]
+}

@@ -31,6 +31,7 @@ make docker-dev         # builds Dockerfile and persists state in ./local-data
 
 - **Local <-> Cloud Sync:** When running locally (`STUDY_HUB_ENV=local`) with `STUDY_HUB_CLOUD_URL` set, click **connect & sync** in the sidebar footer to sync progress bi-directionally.
 - **PS5 Launcher:** `http://127.0.0.1:8750/` (`<-`/`->` arrows to browse, `Enter` to open, `1`–`9` to jump, `n` to create a new workspace)
+- **FRM Part I Workspace:** `http://127.0.0.1:8750/frm-part1`
 - **DP-750 Workspace:** `http://127.0.0.1:8750/dp-750`
 - **MITx 18.6501x Statistics Workspace:** `http://127.0.0.1:8750/mitx-stats`
 - **MITx 6.431x Probability Workspace:** `http://127.0.0.1:8750/mitx-prob`
@@ -78,7 +79,7 @@ study-hub/
 
 ## 3. Why This Architecture?
 
-- **Edit once in `core/`, upgrade every workspace:** Reusable UI primitives (`components/` — `askThread`, `problem` STEM grader, `renderTrajectoryChart`), interactive capabilities (`features/` — 3-mode video notes, hover `ask`, unit/combined learning-objective checklists with coverage-driven quizzes, textbook synthesizer, read-aloud, 3D spatial outline rail, flashcards, knowledge graph), and backend persistence/AI flows live in `core/`.
+- **Edit once in `core/`, upgrade every workspace:** Reusable UI primitives (`components/` — `askThread`, `problem` STEM grader, `renderTrajectoryChart`), interactive capabilities (`features/` — guided daily study timer `studyTimer.js`, 3-mode video notes, hover `ask`, unit/combined learning-objective checklists with coverage-driven quizzes, textbook synthesizer, uploaded/pasted user source notes & flexible custom question generator `sourceMaterials.js`, read-aloud, 3D spatial outline rail, flashcards, knowledge graph), shared views (`views/errorLog.js`, `views/deadlines.js`, `views/calendar.js`), and backend persistence/AI flows live in `core/`.
 - **Clean URL routing per workspace:** `/` opens the PS5 launcher; every folder inside `subjects/<slug>/` mounts at `/<slug>` with isolated `progress.json` (or `$STUDY_HUB_DATA_DIR/subjects/<slug>/progress.json`), `/<slug>/images/*`, `/<slug>/media/*` (HTTP Range video streaming), and shared Gemini spend tracking on `#usage`.
 - **Zero dependencies & zero build step:** Python 3.11+ stdlib + native ES modules + vendored offline KaTeX + Mermaid v11.
 
@@ -108,4 +109,4 @@ See [`deploy/ci-cd-guide.md`](./deploy/ci-cd-guide.md) for environment variables
 ## 6. Deadlines & Google Calendar
 
 - `core/backend/planner.py`: deterministic study-plan builder (`POST /api/<slug>/plan/rebuild`) plus custom deadlines (`plan/deadline-save|toggle|delete`).
-- `core/backend/gcal.py`: stdlib Google Calendar & Tasks sync. Credentials and refresh tokens stay locally in `core/data/gcal.json` (`chmod 0600`, git-ignored).
+- `core/backend/gcal.py`: stdlib Google Calendar & Tasks sync with incremental event diffing (`gcal_last_pushed_at`) and one-click RFC 5545 `.ics` export (`GET /api/<slug>/cal/export.ics`). Credentials and refresh tokens stay locally in `core/data/gcal.json` (`chmod 0600`, git-ignored).

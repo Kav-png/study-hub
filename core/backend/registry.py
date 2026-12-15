@@ -42,6 +42,31 @@ def _normalize_manifest(slug: str, raw: dict[str, Any]) -> dict[str, Any]:
     accent = str(raw.get("accent") or "#0a84ff").strip()
     if not re.match(r"^#[0-9a-fA-F]{6}$", accent):
         accent = "#0a84ff"
+    raw_phases = raw.get("session_phases") or []
+    session_phases = [
+        {
+            "label": str(p.get("label") or "").strip(),
+            "minutes": max(1, min(480, int(p.get("minutes") or 0))),
+            "cue": str(p.get("cue") or "").strip(),
+        }
+        for p in raw_phases
+        if isinstance(p, dict) and str(p.get("label") or "").strip() and int(p.get("minutes") or 0) > 0
+    ]
+    raw_deadlines = raw.get("default_deadlines") or []
+    default_deadlines = [
+        {
+            "id": str(d.get("id") or "").strip(),
+            "title": str(d.get("title") or "").strip()[:120],
+            "date": str(d.get("date") or "").strip(),
+            "time": str(d.get("time") or "").strip(),
+            "note": str(d.get("note") or "").strip()[:300],
+        }
+        for d in raw_deadlines
+        if isinstance(d, dict) and str(d.get("title") or "").strip() and str(d.get("date") or "").strip()
+    ]
+    review_weekdays = [
+        int(d) for d in (raw.get("review_weekdays") or []) if isinstance(d, int) and 0 <= d <= 6
+    ]
     return {
         "slug": slug,
         "short_name": short,
@@ -53,6 +78,13 @@ def _normalize_manifest(slug: str, raw: dict[str, Any]) -> dict[str, Any]:
         "icon": str(raw.get("icon") or "book-marked").strip(),
         "accent": accent,
         "hero_gradient": str(raw.get("hero_gradient") or ""),
+        "exam_date": str(raw.get("exam_date") or "").strip(),
+        "daily_target": max(1, min(10, int(raw.get("daily_target") or 2))),
+        "daily_study_minutes": max(0, min(480, int(raw.get("daily_study_minutes") or 0))),
+        "exam_duration_minutes": max(30, min(480, int(raw.get("exam_duration_minutes") or 120))),
+        "review_weekdays": review_weekdays,
+        "session_phases": session_phases,
+        "default_deadlines": default_deadlines,
         "pace_target_sec": int(raw.get("pace_target_sec") or 90),
         "example_label": str(raw.get("example_label") or f"in {short}").strip(),
         "order": int(raw.get("order") or 50),

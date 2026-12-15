@@ -31,6 +31,14 @@ SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
     "/progress/highlight-add": progress.handle_highlight_add,
     "/progress/highlight-delete": progress.handle_highlight_delete,
     "/progress/study-plan": progress.handle_study_plan_save,
+    "/progress/session-log": progress.handle_session_log,
+    "/progress/error-log-add": progress.handle_error_log_add,
+    "/progress/error-log-toggle": progress.handle_error_log_toggle,
+    "/progress/error-log-delete": progress.handle_error_log_delete,
+    "/progress/source-add": progress.handle_source_add,
+    "/progress/source-update": progress.handle_source_update,
+    "/progress/source-toggle": progress.handle_source_toggle,
+    "/progress/source-delete": progress.handle_source_delete,
     "/progress/sync-import": progress.handle_sync_import,
     "/plan/rebuild": planner.handle_plan_rebuild,
     "/plan/deadline-save": planner.handle_deadline_save,
@@ -381,9 +389,26 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             if rest == "/study-notes":
                 return self._run_api(lambda: ctx.study_notes)
             if rest == "/progress":
-                return self._run_api(lambda: progress.load_progress(ctx.progress_path))
+                return self._run_api(lambda: progress.ensure_default_deadlines(ctx))
             if rest == "/notebooklm-pack":
                 return self._handle_notebooklm_pack(ctx, qs)
+            if rest == "/cal/export.ics":
+                def _ics() -> None:
+                    try:
+                        horizon = max(0, min(365, int((qs.get("horizon_days") or ["0"])[0] or 0)))
+                    except ValueError:
+                        horizon = 0
+                    fname, txt = gcal.build_ics(
+                        ctx,
+                        study_time=(qs.get("study_time") or ["09:00"])[0],
+                        tz=(qs.get("tz") or [""])[0],
+                        horizon_days=horizon,
+                    )
+                    self._send_attachment(fname, txt.encode("utf-8"), "text/calendar; charset=utf-8")
+                try:
+                    return _ics()
+                except ApiError as exc:
+                    return self._send_json(exc.to_payload(), status=exc.status)
             return self._send_json({"error": f"unknown api endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)
 
         if path.startswith("/api/"):
