@@ -13,7 +13,7 @@ import {
 } from "../components/ui.js";
 import {
   formatInlineCode,
-  getPrecomputedFlashcardsForPath,
+  getAllFlashcardsForPath,
   renderFlipCard,
   renderRatingButtons,
 } from "../components/flashcard.js";
@@ -209,7 +209,7 @@ function renderNotesBodyHtml(activePath) {
 }
 
 function getScopedFlashcards(scopeId, paths) {
-  const raw = scopeId === "all-flashcards" ? getPrecomputedFlashcardsForPath(null) : getPrecomputedFlashcardsForPath(scopeId);
+  const raw = scopeId === "all-flashcards" ? getAllFlashcardsForPath(null) : getAllFlashcardsForPath(scopeId);
   const orderKey = scopeId;
   const order = state.snFcShuffleOrder[orderKey];
   if (!order || !order.length) return raw;
@@ -393,7 +393,7 @@ export function renderStudyNotesPage(pathId = null, anchor = null) {
     state.snMode = "notes";
   }
 
-  const allCards = getPrecomputedFlashcardsForPath(null);
+  const allCards = getAllFlashcardsForPath(null);
   const statuses = state.progress?.flashcard_status || {};
   const masteredTotal = allCards.filter((c) => statuses[c.id] === "mastered").length;
   const totalConcepts = paths.reduce(
@@ -408,7 +408,7 @@ export function renderStudyNotesPage(pathId = null, anchor = null) {
     0
   );
 
-  const pathCardsCount = isAllFlashcards ? allCards.length : getPrecomputedFlashcardsForPath(activePath.id).length;
+  const pathCardsCount = isAllFlashcards ? allCards.length : getAllFlashcardsForPath(activePath.id).length;
 
   page.innerHTML = `
     ${renderPageHeader({

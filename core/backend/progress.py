@@ -462,10 +462,124 @@ def handle_flashcard_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             "front": front, "back": back, "tag": _s(body, "tag", "custom"), "unit_index": body.get("unit_index"),
             "match_type": _s(body, "match_type", "snippet"), "match_key": _s(body, "match_key", front).lower()[:140], "custom": True,
         }
-        p["custom_flashcards"][iid] = [*cards, card][-40:]
+        p["custom_flashcards"][iid] = [*cards, card][-120:]
         return card
     prog, card = update_progress(ctx.progress_path, mutate)
     return {"card": card, "progress": prog}
+
+
+def handle_flashcards_commit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id = _s(body, "item_id")
+    raw_cards = body.get("cards") or []
+    replace = bool(body.get("replace"))
+    if not item_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id is required")
+    if not isinstance(raw_cards, list) or not raw_cards:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "select at least one valid flashcard to add")
+
+    ts = utc_now()
+    cleaned_inputs: list[dict[str, Any]] = []
+    for c in raw_cards:
+        if not isinstance(c, dict):
+            continue
+        front = _s(c, "front")[:600]
+        back = _s(c, "back")[:1500]
+        if not front or not back:
+            continue
+        ctype = ct if (ct := _s(c, "card_type", "concept").lower()) in ("concept", "formula", "trap", "compare") else "concept"
+        cleaned_inputs.append({
+            "front": front,
+            "back": back,
+            "tag": _s(c, "tag", "curated")[:60] or "curated",
+            "card_type": ctype,
+            "source_ref": _s(c, "source_ref")[:160],
+        })
+    if not cleaned_inputs:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "select at least one valid flashcard to add")
+
+    def mutate(p: dict[str, Any]) -> list[dict[str, Any]]:
+        bucket = dict(p.get("custom_flashcards") or {})
+        old_cards = [c for c in (bucket.get(item_id) or []) if isinstance(c, dict)]
+        existing = [] if replace else old_cards
+        if replace:
+            statuses = dict(p.get("flashcard_status") or {})
+            for oc in old_cards:
+                if oc.get("id"):
+                    statuses.pop(oc["id"], None)
+            p["flashcard_status"] = statuses
+
+        seen_fronts = {str(c.get("front") or "").strip().lower() for c in existing}
+        added: list[dict[str, Any]] = []
+        for item in cleaned_inputs:
+            key = item["front"].strip().lower()
+            if key in seen_fronts:
+                continue
+            seen_fronts.add(key)
+            added.append({
+                "id": f"cfc-{item_id}-{uuid.uuid4().hex[:8]}",
+                "front": item["front"],
+                "back": item["back"],
+                "tag": item["tag"],
+                "card_type": item["card_type"],
+                "source_ref": item["source_ref"],
+                "curated": True,
+                "created_at": ts,
+            })
+        bucket[item_id] = (existing + added)[-120:]
+        p["custom_flashcards"] = bucket
+        return added
+
+    prog, added = update_progress(ctx.progress_path, mutate)
+    return {"added": added, "count": len(added), "progress": prog}
+
+
+def handle_flashcard_update(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id, card_id = _s(body, "item_id"), _s(body, "id")
+    front, back = _s(body, "front")[:600], _s(body, "back")[:1500]
+    if not item_id or not card_id or not front or not back:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id, id, front, and back are required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        bucket = dict(p.get("custom_flashcards") or {})
+        cards = [dict(c) for c in (bucket.get(item_id) or []) if isinstance(c, dict)]
+        target = next((c for c in cards if c.get("id") == card_id), None)
+        if target is None:
+            raise ApiError(HTTPStatus.NOT_FOUND, "flashcard not found")
+        target["front"] = front
+        target["back"] = back
+        if "tag" in body:
+            target["tag"] = _s(body, "tag", "curated")[:60] or "curated"
+        target["updated_at"] = utc_now()
+        bucket[item_id] = [target if c.get("id") == card_id else c for c in cards]
+        p["custom_flashcards"] = bucket
+        return target
+
+    prog, saved = update_progress(ctx.progress_path, mutate)
+    return {"card": saved, "progress": prog}
+
+
+def handle_flashcard_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    item_id, card_id = _s(body, "item_id"), _s(body, "id")
+    if not item_id or not card_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id and id are required")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any] | None:
+        bucket = dict(p.get("custom_flashcards") or {})
+        cards = [c for c in (bucket.get(item_id) or []) if isinstance(c, dict)]
+        gone = next((c for c in cards if c.get("id") == card_id), None)
+        remaining = [c for c in cards if c.get("id") != card_id]
+        if remaining:
+            bucket[item_id] = remaining
+        else:
+            bucket.pop(item_id, None)
+        p["custom_flashcards"] = bucket
+        statuses = dict(p.get("flashcard_status") or {})
+        statuses.pop(card_id, None)
+        p["flashcard_status"] = statuses
+        return gone
+
+    prog, removed = update_progress(ctx.progress_path, mutate)
+    return {"removed": removed, "progress": prog}
 
 
 def handle_link_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:

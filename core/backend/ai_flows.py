@@ -12,7 +12,7 @@ from core.backend.gemini import call_gemini_api, call_gemini_json, load_conversa
 from core.backend.progress import _record_assessment_in_place, _s, compute_bullet_retention, load_progress, parse_feedback_payload, update_progress
 from core.backend.prompts import (
     _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts,
-    build_explain_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
+    build_explain_prompts, build_flashcard_draft_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
     build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts,
@@ -172,7 +172,7 @@ def handle_generate_practice(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     if mode == "flashcards":
         parsed, _ = _ask_json(api_key, sys_p, user_p, action="generate_flashcards", subject=ctx.slug, item_id=item_id, item_title=item["title"], temp=0.5, err="failed to generate flashcards")
         added = [{"id": f"gfc-{item_id}-{ts_tag}-{i}", "front": f, "back": b, "tag": _s(c, "tag", "gemini"), "generated": True} for i, c in enumerate(parsed.get("flashcards") or [], 1) if (f := _s(c, "front")) and (b := _s(c, "back"))]
-        prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_flashcards"].__setitem__(item_id, (([] if replace else list(p["custom_flashcards"].get(item_id) or [])) + added)[-40:]))
+        prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_flashcards"].__setitem__(item_id, (([] if replace else list(p["custom_flashcards"].get(item_id) or [])) + added)[-120:]))
         return {"added": added, "progress": prog}
 
     parsed, _ = _ask_json(api_key, sys_p, user_p, action="generate_mcq", subject=ctx.slug, item_id=item_id, item_title=item["title"], temp=0.45, err="failed to generate mcqs")
@@ -202,6 +202,138 @@ def handle_generate_practice(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned only duplicate or invalid questions — try adjusting your focus or generating again.")
     prog, _ = update_progress(ctx.progress_path, lambda p: p["custom_mcqs"].__setitem__(item_id, (([] if replace else list(p["custom_mcqs"].get(item_id) or [])) + added_qs)[-60:]))
     return {"added": added_qs, "progress": prog}
+
+
+def _gather_module_checklist_points(
+    ctx: Any, prog: dict[str, Any], kind: str, item: dict[str, Any], *, focus: str = "all"
+) -> list[dict[str, Any]]:
+    unit_checklists = prog.get("unit_checklists") or {}
+    now_dt = datetime.now(timezone.utc)
+    if kind == "objective":
+        units = [u for m in (item.get("linked_modules") or []) for u in (m.get("units") or [])]
+    else:
+        units = list(item.get("units") or [])
+
+    pts: list[dict[str, Any]] = []
+    for u in units:
+        uid = u.get("id") or ""
+        cl = unit_checklists.get(uid) or {}
+        for pt in (cl.get("points") or []):
+            if not isinstance(pt, dict) or not _s(pt, "text"):
+                continue
+            ret = compute_bullet_retention(pt, now_dt=now_dt)
+            pts.append({
+                "id": pt.get("id") or "",
+                "text": _s(pt, "text"),
+                "objective": _s(pt, "objective") or _s(u, "title"),
+                "status": _s(pt, "status", "untested"),
+                "decay": int(ret.get("decay") or 0),
+            })
+
+    if not pts:
+        for u in units:
+            utitle = _s(u, "title")
+            for lo in (u.get("lo_items") or []):
+                txt = _s(lo, "text") if isinstance(lo, dict) else str(lo or "").strip()
+                if txt:
+                    pts.append({"id": "", "text": txt, "objective": utitle, "status": "lo", "decay": 0})
+        return pts
+
+    if focus == "untested_and_weak":
+        priority = [
+            p for p in pts
+            if p["status"] in ("untested", "incorrect") or (p["status"] == "correct" and p["decay"] >= 5)
+        ]
+        return priority or pts
+    return pts
+
+
+def _gather_existing_flashcard_fronts(ctx: Any, prog: dict[str, Any], item_id: str) -> list[str]:
+    fronts: list[str] = []
+    for c in ((prog.get("custom_flashcards") or {}).get(item_id) or []):
+        if isinstance(c, dict) and (f := _s(c, "front")):
+            fronts.append(f)
+    for p in ((ctx.study_notes or {}).get("paths") or []):
+        for m in (p.get("modules") or []):
+            if m.get("module_id") == item_id or item_id in (m.get("objective_ids") or []):
+                for c in (m.get("flashcards") or []):
+                    if isinstance(c, dict) and (f := _s(c, "front")):
+                        fronts.append(f)
+    return fronts
+
+
+def handle_draft_flashcards(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    item_id = _s(body, "item_id")
+    if not item_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "item_id is required")
+    kind, item = require_item(ctx.curriculum, item_id)
+    count = max(3, min(20, int(body.get("count") or 8)))
+    style = s if (s := _s(body, "style", "high_yield").lower()) in ("high_yield", "checklist_coverage", "formulas", "traps") else "high_yield"
+    source_scope = sc if (sc := _s(body, "source_scope", "checklist_and_notes").lower()) in ("checklist_and_notes", "checklist_only", "notes_only") else "checklist_and_notes"
+    checklist_focus = cf if (cf := _s(body, "checklist_focus", "all").lower()) in ("all", "untested_and_weak") else "all"
+    focus_prompt = _s(body, "focus_prompt")[:400]
+    include_error_log = bool(body.get("include_error_log", True))
+
+    prog_now = load_progress(ctx.progress_path)
+    skills, context_text = gather_item_context(ctx.curriculum, kind, item)
+    cl_pts = [] if source_scope == "notes_only" else _gather_module_checklist_points(ctx, prog_now, kind, item, focus=checklist_focus)
+    user_src = "" if source_scope == "checklist_only" else _gather_user_sources_text(prog_now, item_id, max_chars=14000)
+    if source_scope == "notes_only" and not user_src.strip():
+        raise ApiError(HTTPStatus.BAD_REQUEST, "upload or paste study notes first, or switch source to 'checklist + my notes'.")
+
+    err_txt = _gather_item_error_log_text(prog_now, item_id) if include_error_log else ""
+    existing_fronts = _gather_existing_flashcard_fronts(ctx, prog_now, item_id)
+
+    sys_p, user_p = build_flashcard_draft_prompts(
+        item, cl_pts, skills, context_text, count, ctx.manifest,
+        style=style,
+        source_scope=source_scope,
+        user_sources_text=user_src,
+        error_log_text=err_txt,
+        focus_prompt=focus_prompt,
+        existing_fronts=existing_fronts,
+    )
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p, action="draft_flashcards", subject=ctx.slug,
+        item_id=item_id, item_title=item["title"], temp=0.35, err="failed to draft flashcards",
+    )
+
+    seen_fronts = list(existing_fronts)
+    drafts: list[dict[str, Any]] = []
+    skipped = 0
+    ts_tag = datetime.now(timezone.utc).strftime("%H%M%S")
+    for idx, c in enumerate(parsed.get("flashcards") or [], 1):
+        front, back = _s(c, "front")[:600], _s(c, "back")[:1500]
+        if not front or not back:
+            continue
+        if _is_near_duplicate(front, seen_fronts):
+            skipped += 1
+            continue
+        seen_fronts.append(front)
+        ctype = ct if (ct := _s(c, "card_type", "concept").lower()) in ("concept", "formula", "trap", "compare") else "concept"
+        drafts.append({
+            "id": f"dfc-{item_id}-{ts_tag}-{idx}",
+            "front": front,
+            "back": back,
+            "tag": _s(c, "tag", "concept")[:60],
+            "card_type": ctype,
+            "source_ref": _s(c, "source_ref")[:160],
+        })
+
+    if not drafts:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned only duplicate or empty flashcards — try adjusting your focus.")
+
+    return {
+        "drafts": drafts,
+        "meta": {
+            "checklist_points_used": len(cl_pts),
+            "user_sources_used": bool(user_src),
+            "error_log_used": bool(err_txt),
+            "skipped_duplicates": skipped,
+            "model": model,
+        },
+    }
 
 
 def handle_grade_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:

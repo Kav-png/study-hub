@@ -64,6 +64,45 @@ export function getPrecomputedFlashcardsForItem(itemId) {
   return cards;
 }
 
+export function getAllFlashcardsForPath(pathId = null) {
+  const cards = [];
+  const seen = new Set();
+  for (const c of getPrecomputedFlashcardsForPath(pathId)) {
+    if (!c?.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    cards.push(c);
+  }
+  const modById = Object.fromEntries((state.curriculum?.modules || []).map((m) => [m.id, m]));
+  const pathById = Object.fromEntries((state.curriculum?.learning_paths || []).map((p) => [p.id, p]));
+  const snPathByMod = {};
+  for (const sp of state.studyNotes?.paths || []) {
+    for (const sm of sp.modules || []) {
+      if (sm?.module_id) snPathByMod[sm.module_id] = sp.id;
+    }
+  }
+  const customMap = state.progress?.custom_flashcards || {};
+  for (const [itemId, list] of Object.entries(customMap)) {
+    const mod = modById[itemId];
+    const lpId = snPathByMod[itemId] || mod?.learning_path_id || "";
+    const lp = mod ? pathById[mod.learning_path_id] : null;
+    if (pathId && lpId !== pathId && lp?.id !== pathId) continue;
+    for (const c of list || []) {
+      if (!c?.id || seen.has(c.id)) continue;
+      seen.add(c.id);
+      cards.push({
+        ...c,
+        module_id: mod?.id || itemId,
+        module_title: mod?.title || itemId,
+        module_index: mod?.index || 0,
+        path_id: lpId || lp?.id || "",
+        path_index: lp?.index || 0,
+        source: "curated",
+      });
+    }
+  }
+  return cards;
+}
+
 export function getFlashcardsForItem(itemId, item) {
   const seen = new Set();
   let cards = [];

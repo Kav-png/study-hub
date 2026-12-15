@@ -14,12 +14,13 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
-from core.backend import config, gcal, http_app, planner, progress, prompts, registry  # noqa: E402
+from core.backend import ai_flows, config, gcal, http_app, planner, progress, prompts, registry  # noqa: E402
 
 
 class _FakeSocket:
@@ -49,6 +50,7 @@ class PlannerAndCockpitTests(unittest.TestCase):
         importlib.reload(progress)
         importlib.reload(planner)
         importlib.reload(gcal)
+        importlib.reload(ai_flows)
         importlib.reload(registry)
         importlib.reload(http_app)
 
@@ -70,6 +72,7 @@ class PlannerAndCockpitTests(unittest.TestCase):
         importlib.reload(progress)
         importlib.reload(planner)
         importlib.reload(gcal)
+        importlib.reload(ai_flows)
         importlib.reload(registry)
         importlib.reload(http_app)
         cls._tmp_dir.cleanup()
@@ -313,6 +316,131 @@ class PlannerAndCockpitTests(unittest.TestCase):
         self.assertIn("[frm part 1] 01.", ics_text)
         self.assertIn("DUE [frm part 1]:", ics_text)
         self.assertIn("EXAM: frm part 1", ics_text)
+
+    def test_flashcard_commit_update_delete_and_status_cleanup(self) -> None:
+        item_id = "frm-01-qa-1"
+        st_bad, _ = self._request("POST", "/api/frm-part1/progress/flashcards-commit", {"item_id": item_id, "cards": []})
+        self.assertEqual(st_bad, 400)
+
+        st_com, com_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/flashcards-commit",
+            {
+                "item_id": item_id,
+                "cards": [
+                    {
+                        "front": "What is Bayes theorem?",
+                        "back": "$P(A|B) = \\frac{P(B|A)P(A)}{P(B)}$",
+                        "tag": "probability",
+                        "card_type": "formula",
+                        "source_ref": "LO 1: Bayes",
+                    },
+                    {
+                        "front": "What is Bayes theorem?",
+                        "back": "Duplicate exact front should be skipped.",
+                        "tag": "probability",
+                    },
+                    {
+                        "front": "When do two mutually exclusive events qualify as independent?",
+                        "back": "Only when at least one has zero probability; otherwise mutually exclusive implies dependence.",
+                        "tag": "traps",
+                        "card_type": "trap",
+                        "source_ref": "Error Log trap",
+                    },
+                ],
+            },
+        )
+        self.assertEqual(st_com, 200)
+        self.assertEqual(com_res["count"], 2)
+        card1_id = com_res["added"][0]["id"]
+        card2_id = com_res["added"][1]["id"]
+        self.assertTrue(com_res["added"][0]["curated"])
+
+        st_stat, _ = self._request(
+            "POST",
+            "/api/frm-part1/progress/flashcard-status",
+            {"item_id": item_id, "card_id": card1_id, "status": "mastered"},
+        )
+        self.assertEqual(st_stat, 200)
+
+        st_upd, upd_res = self._request(
+            "POST",
+            "/api/frm-part1/progress/flashcard-update",
+            {"item_id": item_id, "id": card1_id, "front": "State Bayes updating rule", "back": "Posterior equals likelihood times prior divided by evidence.", "tag": "bayes"},
+        )
+        self.assertEqual(st_upd, 200)
+        self.assertEqual(upd_res["card"]["tag"], "bayes")
+
+        st_404, _ = self._request(
+            "POST",
+            "/api/frm-part1/progress/flashcard-update",
+            {"item_id": item_id, "id": "missing-id", "front": "a", "back": "b"},
+        )
+        self.assertEqual(st_404, 404)
+
+        for cid in (card1_id, card2_id):
+            st_del, del_res = self._request(
+                "POST",
+                "/api/frm-part1/progress/flashcard-delete",
+                {"item_id": item_id, "id": cid},
+            )
+            self.assertEqual(st_del, 200)
+            self.assertNotIn(cid, del_res["progress"]["flashcard_status"])
+
+    def test_flashcard_draft_prompts_and_non_mutating_draft_handler(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        mod = ctx.curriculum["modules"][0]
+        item_id = mod["id"]
+        prog_before = progress.load_progress(ctx.progress_path)
+
+        pts = ai_flows._gather_module_checklist_points(ctx, prog_before, "module", mod, focus="all")
+        self.assertTrue(len(pts) >= 1)
+        self.assertEqual(pts[0]["status"], "lo")
+
+        sys_p, usr_p = prompts.build_flashcard_draft_prompts(
+            mod,
+            pts,
+            prompts.module_linked_skills(ctx.curriculum, mod),
+            "Module overview text",
+            6,
+            ctx.manifest,
+            style="formulas",
+            source_scope="checklist_and_notes",
+            user_sources_text="Bayes note content",
+            error_log_text="- trap on joint vs conditional",
+            focus_prompt="focus on posterior odds",
+            existing_fronts=["What is joint probability?"],
+        )
+        self.assertIn("source_ref", sys_p)
+        self.assertIn("Checklist & Learning Objectives to Cover:", usr_p)
+        self.assertIn("Bayes note content", usr_p)
+        self.assertIn("focus on posterior odds", usr_p)
+        self.assertIn("What is joint probability?", usr_p)
+
+        fake_payload = {
+            "flashcards": [
+                {"front": "State joint probability product rule", "back": "$P(A \\cap B) = P(A|B)P(B)$", "tag": "prob", "card_type": "formula", "source_ref": "LO 2"},
+                {"front": "State joint probability product rule", "back": "Duplicate should drop", "tag": "prob"},
+                {"front": "Compare mutually exclusive vs independent events", "back": "Mutually exclusive events cannot co-occur; independent events have P(A|B)=P(A).", "tag": "traps", "card_type": "compare", "source_ref": "LO 1"},
+            ]
+        }
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "_ask_json", return_value=(fake_payload, "gemini-3.8-flash")):
+            res = ai_flows.handle_draft_flashcards(
+                ctx,
+                {"item_id": item_id, "count": 6, "style": "formulas", "source_scope": "checklist_only"},
+            )
+            self.assertEqual(len(res["drafts"]), 2)
+            self.assertEqual(res["meta"]["skipped_duplicates"], 1)
+            self.assertEqual(res["drafts"][0]["card_type"], "formula")
+            self.assertEqual(progress.load_progress(ctx.progress_path).get("custom_flashcards", {}).get(item_id), prog_before.get("custom_flashcards", {}).get(item_id))
+
+            with self.assertRaises(ai_flows.ApiError) as err_ctx:
+                ai_flows.handle_draft_flashcards(
+                    ctx,
+                    {"item_id": item_id, "source_scope": "notes_only"},
+                )
+            self.assertEqual(err_ctx.exception.status, 400)
 
 
 if __name__ == "__main__":

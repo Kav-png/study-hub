@@ -173,6 +173,9 @@ export function renderSourceMaterialsHtml(itemId, item) {
             <input type="checkbox" data-gen-errlog ${genPrefs.include_error_log ? "checked" : ""} />
             <span>probe error log</span>
           </label>
+          <button type="button" class="btn btn-sm" data-src-draft-fc="${escapeHtml(itemId)}" title="draft flashcards from your uploaded notes and checklists for review">
+            ${lucide("rectangle-horizontal", 12)} <span>draft flashcards</span>
+          </button>
           <button type="button" class="btn btn-sm btn-primary" data-src-generate="${escapeHtml(itemId)}">
             ${lucide("sparkles", 12)} <span>generate questions</span>
           </button>
@@ -182,13 +185,13 @@ export function renderSourceMaterialsHtml(itemId, item) {
   `;
 }
 
-export function wireSourceMaterials(container, itemId, item, { onQuestionsGenerated } = {}) {
+export function wireSourceMaterials(container, itemId, item, { onQuestionsGenerated, onOpenFlashcardDraft } = {}) {
   const host = container.querySelector(`[data-sources-host="${CSS.escape(itemId)}"]`);
   if (!host) return;
 
   const rerender = () => {
     host.innerHTML = renderSourceMaterialsHtml(itemId, item);
-    wireSourceMaterials(container, itemId, item, { onQuestionsGenerated });
+    wireSourceMaterials(container, itemId, item, { onQuestionsGenerated, onOpenFlashcardDraft });
   };
 
   host.querySelector(`[data-src-paste-toggle="${CSS.escape(itemId)}"]`)?.addEventListener("click", () => {
@@ -327,6 +330,12 @@ export function wireSourceMaterials(container, itemId, item, { onQuestionsGenera
 
   host.querySelector("[data-gen-errlog]")?.addEventListener("change", (ev) => {
     genPrefs.include_error_log = Boolean(ev.target.checked);
+  });
+
+  host.querySelector(`[data-src-draft-fc="${CSS.escape(itemId)}"]`)?.addEventListener("click", () => {
+    const enabledCount = (state.progress?.source_materials?.[itemId] || []).filter((s) => s.enabled !== false).length;
+    state.fcDraftPrefs.source_scope = enabledCount ? "checklist_and_notes" : "checklist_only";
+    if (typeof onOpenFlashcardDraft === "function") onOpenFlashcardDraft();
   });
 
   host.querySelector(`[data-src-generate="${CSS.escape(itemId)}"]`)?.addEventListener("click", async (ev) => {

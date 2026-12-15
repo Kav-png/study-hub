@@ -7,6 +7,8 @@ import { escapeHtml, renderSimpleMarkdown, showToast, scorePillHtml, fillClass, 
 import { getMcqsForItem, renderMcqList } from "../components/mcq.js";
 import { getFlashcardsForItem, renderFlipCard, renderRatingButtons } from "../components/flashcard.js";
 import { renderEvalCardHtml } from "../components/evalCard.js";
+import { renderMath } from "../math.js";
+import { renderFlashcardDraftPanelHtml, renderFlashcardManageListHtml, wireFlashcardReview } from "./flashcardReview.js";
 import { appHooks, renderSidebar } from "./shell.js";
 
 export function wireNotesAutosave(itemId) {
@@ -66,6 +68,8 @@ function renderFlashcardsTabHtml(itemId, item) {
   const statuses = state.progress.flashcard_status || {};
   const masteredCount = allCards.filter((c) => statuses[c.id] === "mastered").length;
   const reviewCount = allCards.filter((c) => statuses[c.id] === "review").length;
+  const pendingDrafts = state.fcDrafts?.[itemId]?.cards?.length || 0;
+  const showDraftPanel = Boolean(state.fcDraftPanelOpen?.[itemId] || pendingDrafts);
 
   const filtered = allCards.filter((c) => {
     if (state.fcFilter === "mastered") return statuses[c.id] === "mastered";
@@ -76,6 +80,7 @@ function renderFlashcardsTabHtml(itemId, item) {
   if (state.fcIndex >= filtered.length) state.fcIndex = 0;
   const card = filtered[state.fcIndex] || null;
   const cardStatus = card ? statuses[card.id] || "unseen" : "unseen";
+  const isCustomCard = card && card.source !== "essential";
   const pct = allCards.length ? Math.round((masteredCount / allCards.length) * 100) : 0;
 
   return `
@@ -89,23 +94,35 @@ function renderFlashcardsTabHtml(itemId, item) {
         state.fcFilter,
         "data-fc-filter"
       )}
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm ${state.fcView === "deck" ? "btn-primary" : "btn-ghost"}" data-fc-view="deck">
+          ${lucide("rectangle-horizontal", 12)} <span>flip deck</span>
+        </button>
+        <button type="button" class="btn btn-sm ${state.fcView === "list" ? "btn-primary" : "btn-ghost"}" data-fc-view="list">
+          ${lucide("list-checks", 12)} <span>manage (${allCards.length})</span>
+        </button>
         <button type="button" id="shuffleFcBtn" class="btn btn-sm">${lucide("shuffle", 12)} shuffle</button>
-        <button type="button" id="genFcBtn" class="btn btn-sm btn-primary">${lucide("sparkles", 12)} generate 6</button>
+        <button type="button" id="openFcDraftBtn" class="btn btn-sm btn-primary">
+          ${lucide("sparkles", 12)} <span>${pendingDrafts ? `review drafts (${pendingDrafts})` : showDraftPanel ? "hide draft panel" : "draft cards (review)"}</span>
+        </button>
       </div>
     </div>
 
+    ${showDraftPanel ? renderFlashcardDraftPanelHtml(itemId, item) : ""}
+
     <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);">
       <span>mastered: ${masteredCount}/${allCards.length} (${pct}%)</span>
-      <span>click or space to flip · arrows to navigate</span>
+      <span>${state.fcView === "list" ? "edit, rate, or remove saved cards below" : "click or space to flip · arrows to navigate"}</span>
     </div>
     <div class="progress-bar" style="margin:6px 0 12px;">
       <div class="progress-fill ${fillClass(pct)}" style="width:${pct}%"></div>
     </div>
 
     ${
-      !card
-        ? `<div class="chat-empty">no cards in this filter.</div>`
+      state.fcView === "list"
+        ? renderFlashcardManageListHtml(itemId, item)
+        : !card
+        ? `<div class="chat-empty">no cards in this filter yet — click <strong>draft cards (review)</strong> above or switch to <strong>manage</strong> to add one.</div>`
         : `
           ${renderFlipCard({
             card,
@@ -119,6 +136,11 @@ function renderFlashcardsTabHtml(itemId, item) {
               <button type="button" id="fcPrevBtn" class="btn btn-sm">${lucide("arrow-left", 12)} prev</button>
               <span style="font-size:12px;color:var(--text-muted);min-width:52px;text-align:center;">${state.fcIndex + 1} / ${filtered.length}</span>
               <button type="button" id="fcNextBtn" class="btn btn-sm">next ${lucide("arrow-right", 12)}</button>
+              ${
+                isCustomCard
+                  ? `<button type="button" id="fcDelCurrentBtn" data-fc-del-id="${escapeHtml(card.id)}" class="btn btn-sm btn-ghost" style="color:var(--red);" title="remove this curated card">${lucide("trash-2", 12)}</button>`
+                  : ""
+              }
             </div>
             ${renderRatingButtons({ reviewId: "fcReviewBtn", gotItId: "fcMasteredBtn" })}
           </div>`
@@ -233,8 +255,10 @@ export function wireAssessmentStudio(itemId, item) {
     const kind = state.route.view === "objective" ? "objective" : "module";
     const tmp = document.createElement("div");
     tmp.innerHTML = renderAssessmentStudioHtml(itemId, item, kind);
-    studioEl.replaceWith(tmp.firstElementChild);
+    const nextEl = tmp.firstElementChild;
+    studioEl.replaceWith(nextEl);
     wireAssessmentStudio(itemId, item);
+    renderMath(nextEl);
   }
 
   document.querySelectorAll("[data-studio-tab]").forEach((btn) => {
@@ -438,36 +462,42 @@ export function wireAssessmentStudio(itemId, item) {
     showToast("deck shuffled");
   });
 
-  document.getElementById("genFcBtn")?.addEventListener("click", async () => {
-    if (state.busyGen) return;
-    state.busyGen = true;
-    const btn = document.getElementById("genFcBtn");
-    btn.disabled = true;
-    btn.textContent = "generating…";
+  document.getElementById("openFcDraftBtn")?.addEventListener("click", () => {
+    const hasDrafts = Boolean(state.fcDrafts?.[itemId]?.cards?.length);
+    if (!hasDrafts) state.fcDraftPanelOpen[itemId] = !state.fcDraftPanelOpen[itemId];
+    else state.fcDraftPanelOpen[itemId] = true;
+    rerenderStudioOnly();
+  });
+
+  document.querySelectorAll("[data-fc-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.fcView = btn.getAttribute("data-fc-view") || "deck";
+      rerenderStudioOnly();
+    });
+  });
+
+  document.getElementById("fcDelCurrentBtn")?.addEventListener("click", async (ev) => {
+    const id = ev.currentTarget.getAttribute("data-fc-del-id");
+    if (!id) return;
     try {
-      const res = await api("/api/gemini/generate-practice", {
+      const res = await api("/api/progress/flashcard-delete", {
         method: "POST",
-        body: JSON.stringify({ item_id: itemId, mode: "flashcards", count: 6 }),
+        body: JSON.stringify({ item_id: itemId, id }),
       });
       state.progress = res.progress;
-      refreshUsage(renderSidebar);
-      state.fcFilter = "all";
-      const total = getFlashcardsForItem(itemId, item).length;
-      state.fcIndex = Math.max(0, total - res.added.length);
       state.fcFlipped = false;
+      renderSidebar();
       rerenderStudioOnly();
-      showToast(`added ${res.added.length} flashcards`);
+      showToast("deleted flashcard");
     } catch (err) {
-      showToast(err.message);
-      const b = document.getElementById("genFcBtn");
-      if (b) {
-        b.disabled = false;
-        b.innerHTML = `${lucide("sparkles", 12)} generate 6`;
-      }
-    } finally {
-      state.busyGen = false;
+      showToast(err.message || "failed to delete flashcard");
     }
   });
+
+  const studioRoot = document.getElementById("assessment-studio");
+  if (studioRoot) {
+    wireFlashcardReview(studioRoot, itemId, item, { onDeckChanged: rerenderStudioOnly });
+  }
 
   // Coach interactions
   document.getElementById("inlineOpenSettingsBtn")?.addEventListener("click", () => appHooks.openSettings());

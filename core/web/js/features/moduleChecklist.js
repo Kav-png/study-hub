@@ -228,6 +228,9 @@ export function renderModuleChecklistHtml(mod) {
           ${modeTabs}
         </div>
         <div class="inline-icon-row" style="gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" data-mc-fc-draft="${escapeHtml(mid)}" title="draft active-recall flashcards from this checklist and review before saving">
+            ${lucide("rectangle-horizontal", 12)} <span>draft flashcards</span>
+          </button>
           <button type="button" class="btn btn-sm btn-primary" data-mc-gen="${escapeHtml(mid)}" ${isGen || isBuilding ? "disabled" : ""}>
             ${lucide("sparkles", 12)} <span>${isGen ? "generating…" : activeQs.length ? "new checklist questions" : "generate checklist questions"}</span>
           </button>
@@ -365,7 +368,7 @@ export function renderModuleChecklistHtml(mod) {
     </section>`;
 }
 
-export function wireModuleChecklist(page, mod, { onUpdated } = {}) {
+export function wireModuleChecklist(page, mod, { onUpdated, onDraftFlashcards } = {}) {
   const mid = mod.id;
   const host = page.querySelector(`[data-mod-checklist-host="${CSS.escape(mid)}"]`);
   if (!host) return;
@@ -373,8 +376,12 @@ export function wireModuleChecklist(page, mod, { onUpdated } = {}) {
   const refresh = () => {
     host.innerHTML = renderModuleChecklistHtml(mod);
     renderMath(host);
-    wireModuleChecklist(page, mod, { onUpdated });
+    wireModuleChecklist(page, mod, { onUpdated, onDraftFlashcards });
   };
+
+  host.querySelector(`[data-mc-fc-draft="${CSS.escape(mid)}"]`)?.addEventListener("click", () => {
+    if (typeof onDraftFlashcards === "function") onDraftFlashcards(mid);
+  });
 
   const syncModuleHeader = () => {
     const scoreSlot = document.getElementById("moduleScoreSlot");

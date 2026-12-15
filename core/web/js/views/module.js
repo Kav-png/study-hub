@@ -481,12 +481,35 @@ export function renderModulePage(modId) {
   wireVideoStudyInContainer(page, videoMetaLookup);
   wireStudyNotesInContainer(page);
   wireNotebookLmTriggers(page);
+  const refreshStudioHost = () => {
+    const studioEl = document.getElementById("assessment-studio");
+    if (!studioEl) return;
+    const tmp = document.createElement("div");
+    tmp.innerHTML = renderAssessmentStudioHtml(mod.id, mod, "module");
+    const nextEl = tmp.firstElementChild;
+    studioEl.replaceWith(nextEl);
+    wireAssessmentStudio(mod.id, mod);
+    renderMath(nextEl);
+  };
+  const openFlashcardDraftDrawer = ({ source_scope, style, checklist_focus } = {}) => {
+    if (source_scope) state.fcDraftPrefs.source_scope = source_scope;
+    if (style) state.fcDraftPrefs.style = style;
+    if (checklist_focus) state.fcDraftPrefs.checklist_focus = checklist_focus;
+    state.fcDraftPanelOpen[mod.id] = true;
+    state.studioTab = "flashcards";
+    refreshStudioHost();
+    document.getElementById("assessment-studio")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const refreshChecklistHost = () => {
     const host = page.querySelector(`[data-mod-checklist-host="${CSS.escape(mod.id)}"]`);
     if (!host) return;
     host.innerHTML = renderModuleChecklistHtml(mod);
     renderMath(host);
-    wireModuleChecklist(page, mod, { onUpdated: refreshUnitHosts });
+    wireModuleChecklist(page, mod, {
+      onUpdated: refreshUnitHosts,
+      onDraftFlashcards: () => openFlashcardDraftDrawer({ style: "checklist_coverage" }),
+    });
   };
   const refreshUnitHosts = () => {
     for (const u of mod.units) {
@@ -498,21 +521,17 @@ export function renderModulePage(modId) {
     }
     wireAllUnitQuizzes(page, mod, { onChecklistUpdated: refreshChecklistHost });
   };
-  wireModuleChecklist(page, mod, { onUpdated: refreshUnitHosts });
+  wireModuleChecklist(page, mod, {
+    onUpdated: refreshUnitHosts,
+    onDraftFlashcards: () => openFlashcardDraftDrawer({ style: "checklist_coverage" }),
+  });
   wireAllUnitQuizzes(page, mod, { onChecklistUpdated: refreshChecklistHost });
   wireMarkdownInteractions(page);
   wireNotesAutosave(mod.id);
   wireAssessmentStudio(mod.id, mod);
   wireSourceMaterials(page, mod.id, mod, {
-    onQuestionsGenerated: () => {
-      const studioEl = document.getElementById("assessment-studio");
-      if (!studioEl) return;
-      const tmp = document.createElement("div");
-      tmp.innerHTML = renderAssessmentStudioHtml(mod.id, mod, "module");
-      studioEl.replaceWith(tmp.firstElementChild);
-      wireAssessmentStudio(mod.id, mod);
-      renderMath(document.getElementById("assessment-studio"));
-    },
+    onQuestionsGenerated: refreshStudioHost,
+    onOpenFlashcardDraft: () => openFlashcardDraftDrawer(),
   });
 
   page.querySelectorAll("[data-lo-skill-key]").forEach((cb) => {

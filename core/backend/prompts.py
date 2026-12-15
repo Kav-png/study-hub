@@ -231,6 +231,96 @@ def build_practice_prompts(
     return sys_p, user_p
 
 
+def build_flashcard_draft_prompts(
+    item: dict[str, Any],
+    checklist_points: list[dict[str, Any]],
+    skills: list[str],
+    context_text: str,
+    count: int,
+    subject: dict[str, Any] | None = None,
+    *,
+    style: str = "high_yield",
+    source_scope: str = "checklist_and_notes",
+    user_sources_text: str = "",
+    error_log_text: str = "",
+    focus_prompt: str = "",
+    existing_fronts: list[str] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    style_rule = {
+        "high_yield": (
+            f"Prioritize high-yield {p['short']} exam concepts: exact quantitative formulas, decision rules, assumptions, and subtle conceptual distinctions."
+        ),
+        "checklist_coverage": (
+            "Distribute cards systematically across the listed checklist points / learning objectives so no major bullet is skipped."
+        ),
+        "formulas": (
+            f"Focus heavily on equations, variables, sign conventions, directional sensitivities, and {p['short']} computational steps using clear LaTeX ($...$)."
+        ),
+        "traps": (
+            "Focus on classic exam traps, 'when does this break?' boundary conditions, commonly confused comparisons, and learner mistake patterns."
+        ),
+    }.get(style, "Prioritize high-yield active-recall flashcards covering definitions, formulas, and exam traps.")
+
+    cl_lines = []
+    for i, pt in enumerate(checklist_points[:50], 1):
+        txt = str(pt.get("text") or "").strip()
+        if not txt:
+            continue
+        st = str(pt.get("status") or "").strip()
+        tag = f" [{st}]" if st and st not in ("lo",) else ""
+        obj = str(pt.get("objective") or "").strip()
+        prefix = f"({obj}) " if obj else ""
+        cl_lines.append(f"{i}. {prefix}{txt}{tag}")
+    cl_block = "Checklist & Learning Objectives to Cover:\n" + "\n".join(cl_lines) if cl_lines else ""
+
+    if source_scope == "notes_only":
+        ref_block = f"Learner Uploaded / Pasted Study Notes (PRIMARY SOURCE):\n{user_sources_text}"
+        skills_block = ""
+        cl_block = ""
+    elif source_scope == "checklist_only":
+        skills_block = f"Target Learning Objectives / Skills:\n{_bullets(skills)}\n\n" if skills else ""
+        ref_block = f"{cl_block}\n\nCurriculum Reference Excerpts:\n{context_text[:7000]}".strip()
+    else:
+        skills_block = f"Target Learning Objectives / Skills:\n{_bullets(skills)}\n\n" if skills else ""
+        src_part = f"Learner Uploaded / Pasted Study Notes:\n{user_sources_text}\n\n" if user_sources_text else ""
+        ref_block = f"{cl_block}\n\n{src_part}Curriculum Reference Excerpts:\n{context_text[:5500]}".strip()
+
+    err_block = f"\n\nLearner Error Log Rules to Reinforce:\n{error_log_text}" if error_log_text else ""
+    focus_block = f"\n\nLearner Custom Instructions:\n{focus_prompt.strip()}" if focus_prompt.strip() else ""
+    avoid_block = (
+        "\n\nDO NOT REPEAT OR PARAPHRASE EXISTING FLASHCARD FRONTS BELOW:\n"
+        + "\n".join(f"- {f[:160]}" for f in (existing_fronts or [])[:50])
+        if existing_fronts
+        else ""
+    )
+
+    sys_p = (
+        f"You are an expert {p['role']} designing atomic active-recall flashcards for human review.\n"
+        f"Draft {count} crisp flashcards grounded strictly in the provided material.\n"
+        f"Style goal: {style_rule}\n"
+        "Quality rules:\n"
+        "- Make every front a specific, unambiguous active-recall prompt (one testable fact, distinction, formula, or trap per card).\n"
+        "- Make every back concise (1-4 sentences or bullet lines), directly answering the prompt without fluff.\n"
+        "- Format math formulas and notation with LaTeX ($...$ inline or $$...$$ display) where helpful.\n"
+        "- Set source_ref to the exact checklist bullet number/topic, LO, or uploaded note title each card covers.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"flashcards": [{"front": "<crisp question or prompt>", "back": "<concise answer with LaTeX if needed>", '
+        '"tag": "<short subtopic>", "card_type": "concept" | "formula" | "trap" | "compare", '
+        '"source_ref": "<checklist item, LO, or note title>"}]}'
+    )
+    user_p = (
+        f"Topic: {item['title']}\n\n"
+        f"{skills_block}"
+        f"{ref_block}"
+        f"{err_block}"
+        f"{focus_block}"
+        f"{avoid_block}\n\n"
+        f"Draft {count} distinct, high-yield flashcards now."
+    )
+    return sys_p, user_p
+
+
 def build_mcq_grader_prompt(subject: dict[str, Any] | None = None) -> str:
     p = _persona(subject)
     return (
