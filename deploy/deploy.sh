@@ -61,8 +61,8 @@ if [[ "${CANARY_DEPLOY}" == "1" ]]; then
     gcloud run services describe "${CLOUD_RUN_SERVICE}" \
     --region="${GCP_REGION}" \
     --project="${GCP_PROJECT}" \
-    --format='value(status.traffic[tag=canary].url)' \
-    --quiet || true)"
+    --format='json(status.traffic)' \
+    --quiet | python3 -c 'import json, sys; traffic = (json.load(sys.stdin).get("status") or {}).get("traffic") or []; print(next((t.get("url", "") for t in traffic if t.get("tag") == "canary"), ""))' || true)"
 
   if [[ -n "${CANARY_URL}" ]]; then
     echo "==> Verifying canary health at ${CANARY_URL}/api/health..."

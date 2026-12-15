@@ -92,8 +92,8 @@ jobs:
           CANARY_URL="$(gcloud run services describe "${{ vars.CLOUD_RUN_SERVICE || 'study-hub' }}" \
             --region="${{ vars.GCP_REGION }}" \
             --project="${{ vars.GCP_PROJECT }}" \
-            --format='value(status.traffic[tag=canary].url)' \
-            --quiet)"
+            --format='json(status.traffic)' \
+            --quiet | python3 -c 'import json, sys; traffic = (json.load(sys.stdin).get("status") or {}).get("traffic") or []; print(next((t.get("url", "") for t in traffic if t.get("tag") == "canary"), ""))')"
           echo "canary_url=${CANARY_URL}" >> "$GITHUB_OUTPUT"
 
       - name: Smoke test canary revision
