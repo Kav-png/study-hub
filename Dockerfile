@@ -2,7 +2,7 @@
 # Standalone container image built directly from the study-hub/ directory:
 #   docker build -t study-hub .
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ARG STUDY_HUB_VERSION=""
 
