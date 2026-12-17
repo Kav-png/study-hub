@@ -148,9 +148,10 @@ export function renderSidebar() {
                     <button type="button" class="nav-mod-toggle" data-toggle-mod="${m.id}" title="toggle units">
                       <span class="nav-caret">${lucide("chevron-right", 11)}</span>
                     </button>
-                    <a href="#module/${m.id}" class="nav-item ${active ? "active" : ""}" title="${escapeHtml(m.title)}">
+                    <a href="#module/${m.id}" class="nav-item ${active ? "active" : ""}" title="${escapeHtml(m.title)}${m.estimated_time ? ` (${escapeHtml(m.estimated_time)})` : ""}">
                       ${lucide(m.icon, 13)}
                       <span class="nav-item-text">${String(m.index).padStart(2, "0")}. ${escapeHtml(m.title)}</span>
+                      ${m.estimated_time ? `<span class="weight-tag">${escapeHtml(m.estimated_time)}</span>` : ""}
                       ${decayPillHtml(getItemDecay(m.id))}
                     </a>
                   </div>

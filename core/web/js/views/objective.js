@@ -99,6 +99,7 @@ export function renderObjectivePage(objId) {
             <div class="domain-card-top">
               <a href="#module/${fullMod.id}" class="domain-card-title">${lucide(fullMod.icon, 15)} ${String(fullMod.index).padStart(2, "0")}. ${escapeHtml(fullMod.title)}</a>
               <div style="display:flex;gap:8px;align-items:center;">
+                ${fullMod.estimated_time ? `<span class="weight-tag">${lucide("clock", 11)} ${escapeHtml(fullMod.estimated_time)}</span>` : ""}
                 <span class="weight-tag">${readCount}/${fullMod.units.length} units</span>
                 ${scorePillHtml(modScore)}
               </div>

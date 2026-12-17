@@ -16,7 +16,22 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE / "data"
 
+BENCHPREP_BASE_URL = "https://garplearning.benchprep.com/app/frm27"
+BENCHPREP_PLAN_URL = f"{BENCHPREP_BASE_URL}#study-plan/structured"
+
 DOMAINS: list[dict[str, Any]] = [
+    {
+        "id": "domain-frm",
+        "code": "frm",
+        "title": "Foundations of Risk Management",
+        "weight_label": "20%",
+        "weight": 20,
+        "weight_min": 20,
+        "weight_max": 20,
+        "icon": "shield",
+        "lp_id": "lp-01",
+        "lp_title": "Book 1: Foundations of Risk Management",
+    },
     {
         "id": "domain-qa",
         "code": "qa",
@@ -26,8 +41,8 @@ DOMAINS: list[dict[str, Any]] = [
         "weight_min": 20,
         "weight_max": 20,
         "icon": "activity",
-        "lp_id": "lp-01",
-        "lp_title": "Book 2: Quantitative Analysis (Weeks 1-3)",
+        "lp_id": "lp-02",
+        "lp_title": "Book 2: Quantitative Analysis",
     },
     {
         "id": "domain-fmp",
@@ -38,8 +53,8 @@ DOMAINS: list[dict[str, Any]] = [
         "weight_min": 30,
         "weight_max": 30,
         "icon": "layers",
-        "lp_id": "lp-02",
-        "lp_title": "Book 3: Financial Markets and Products (Weeks 4-8)",
+        "lp_id": "lp-03",
+        "lp_title": "Book 3: Financial Markets and Products",
     },
     {
         "id": "domain-vrm",
@@ -50,24 +65,14 @@ DOMAINS: list[dict[str, Any]] = [
         "weight_min": 30,
         "weight_max": 30,
         "icon": "trending-up",
-        "lp_id": "lp-03",
-        "lp_title": "Book 4: Valuation and Risk Models (Weeks 9-13)",
-    },
-    {
-        "id": "domain-frm",
-        "code": "frm",
-        "title": "Foundations of Risk Management",
-        "weight_label": "20%",
-        "weight": 20,
-        "weight_min": 20,
-        "weight_max": 20,
-        "icon": "shield",
         "lp_id": "lp-04",
-        "lp_title": "Book 1: Foundations of Risk Management (Weeks 14-15)",
+        "lp_title": "Book 4: Valuation and Risk Models",
     },
 ]
 
 OBJECTIVES_META: list[dict[str, Any]] = [
+    {"id": "obj-frm-gov-capm", "domain_id": "domain-frm", "title": "Building Blocks, Governance, Credit Transfer, CAPM & APT"},
+    {"id": "obj-frm-erm-crises", "domain_id": "domain-frm", "title": "Data Aggregation, ERM, Financial Disasters, 2007-2009 Crisis & Code of Conduct"},
     {"id": "obj-qa-prob", "domain_id": "domain-qa", "title": "Probability, Random Variables & Sample Moments"},
     {"id": "obj-qa-reg", "domain_id": "domain-qa", "title": "Hypothesis Testing & Linear Regression Diagnostics"},
     {"id": "obj-qa-ts-ml", "domain_id": "domain-qa", "title": "Time Series, Volatility, Simulation & Machine Learning"},
@@ -78,9 +83,73 @@ OBJECTIVES_META: list[dict[str, Any]] = [
     {"id": "obj-vrm-var", "domain_id": "domain-vrm", "title": "Financial Risk Measures, VaR & Volatility Models"},
     {"id": "obj-vrm-credit-op", "domain_id": "domain-vrm", "title": "Credit Ratings, Country Risk, Credit Capital, Op Risk & Stress Testing"},
     {"id": "obj-vrm-val", "domain_id": "domain-vrm", "title": "Fixed-Income Valuation, Duration/KR01, Binomial Trees, BSM & Greeks"},
-    {"id": "obj-frm-gov-capm", "domain_id": "domain-frm", "title": "Building Blocks, Governance, Credit Transfer, CAPM & APT"},
-    {"id": "obj-frm-erm-crises", "domain_id": "domain-frm", "title": "Data Aggregation, ERM, Financial Disasters, 2007-2009 Crisis & Code of Conduct"},
 ]
+
+# BenchPrep GARP Learning (frm27#study-plan/structured) estimated time & overview links
+BENCHPREP_CHAPTER_META: dict[str, dict[str, str]] = {
+    "FRM-1": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108163/chapter-1-learning-objectives"},
+    "FRM-2": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108283/chapter-2-learning-objectives"},
+    "FRM-3": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108383/chapter-3-learning-objectives"},
+    "FRM-4": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108483/chapter-4-learning-objectives"},
+    "FRM-5": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108543/chapter-5-learning-objectives"},
+    "FRM-6": {"estimated_time": "< 15 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108613/chapter-6-learning-objectives"},
+    "FRM-7": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108663/chapter-7-learning-objectives"},
+    "FRM-8": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108763/chapter-8-learning-objectives"},
+    "FRM-9": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108863/chapter-9-learning-objectives"},
+    "FRM-10": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4108983/chapter-10-learning-objectives"},
+    "FRM-11": {"estimated_time": "< 15 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109093/chapter-11-learning-objectives"},
+    "QA-1": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109143/chapter-1-learning-objectives-1"},
+    "QA-2": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109213/chapter-2-learning-objectives-1"},
+    "QA-3": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109313/chapter-3-learning-objectives-1"},
+    "QA-4": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109373/chapter-4-learning-objectives-1"},
+    "QA-5": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109463/chapter-5-learning-objectives-1"},
+    "QA-6": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109563/chapter-6-learning-objectives-1"},
+    "QA-7": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109623/chapter-7-learning-objectives-1"},
+    "QA-8": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109733/chapter-8-learning-objectives-1"},
+    "QA-9": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109823/chapter-9-learning-objectives-1"},
+    "QA-10": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4109923/chapter-10-learning-objectives-1"},
+    "QA-11": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110073/chapter-11-learning-objectives-1"},
+    "QA-12": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110183/chapter-12-learning-objectives"},
+    "QA-13": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110263/chapter-13-learning-objectives"},
+    "QA-14": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110343/chapter-14-learning-objectives"},
+    "QA-15": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110463/chapter-15-learning-objectives"},
+    "FMP-1": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110583/chapter-1-learning-objectives-2"},
+    "FMP-2": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110673/chapter-2-learning-objectives-2"},
+    "FMP-3": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110783/chapter-3-learning-objectives-2"},
+    "FMP-4": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110863/chapter-4-learning-objectives-2"},
+    "FMP-5": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4110953/chapter-5-learning-objectives-2"},
+    "FMP-6": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111023/chapter-6-learning-objectives-2"},
+    "FMP-7": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111113/chapter-7-learning-objectives-2"},
+    "FMP-8": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111243/chapter-8-learning-objectives-2"},
+    "FMP-9": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111343/chapter-9-learning-objectives-2"},
+    "FMP-10": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111443/chapter-10-learning-objectives-2"},
+    "FMP-11": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111553/chapter-11-learning-objectives-2"},
+    "FMP-12": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111643/chapter-12-learning-objectives-1"},
+    "FMP-13": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111743/chapter-13-learning-objectives-1"},
+    "FMP-14": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111813/chapter-14-learning-objectives-1"},
+    "FMP-15": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111883/chapter-15-learning-objectives-1"},
+    "FMP-16": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4111953/chapter-16-learning-objectives"},
+    "FMP-17": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112093/chapter-17-learning-objectives"},
+    "FMP-18": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112213/chapter-18-learning-objectives"},
+    "FMP-19": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112303/chapter-19-learning-objectives"},
+    "FMP-20": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112383/chapter-20-learning-objectives"},
+    "VRM-1": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112483/chapter-1-learning-objectives-3"},
+    "VRM-2": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112573/chapter-2-learning-objectives-3"},
+    "VRM-3": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112723/chapter-3-learning-objectives-3"},
+    "VRM-4": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112833/chapter-4-learning-objectives-3"},
+    "VRM-5": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4112973/chapter-5-learning-objectives-3"},
+    "VRM-6": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113063/chapter-6-learning-objectives-3"},
+    "VRM-7": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113183/chapter-7-learning-objectives-3"},
+    "VRM-8": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113283/chapter-8-learning-objectives-3"},
+    "VRM-9": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113403/chapter-9-learning-objectives-3"},
+    "VRM-10": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113513/chapter-10-learning-objectives-3"},
+    "VRM-11": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113633/chapter-11-learning-objectives-3"},
+    "VRM-12": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113723/chapter-12-learning-objectives-2"},
+    "VRM-13": {"estimated_time": "15-30 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113833/chapter-13-learning-objectives-2"},
+    "VRM-14": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4113943/chapter-14-learning-objectives-2"},
+    "VRM-15": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4114043/chapter-15-learning-objectives-2"},
+    "VRM-16": {"estimated_time": "30-60 min", "url": f"{BENCHPREP_BASE_URL}#read/study_task/4114173/chapter-16-learning-objectives-1"},
+}
 
 # Each chapter tuple/dict preserves verbatim 2027 GARP Learning Objectives
 CHAPTERS: list[dict[str, Any]] = [
@@ -1135,6 +1204,7 @@ def classify_lo_verb(text: str) -> str:
 
 
 def build_unit_html(ch: dict[str, Any], *, day_part: int = 0) -> str:
+    bp = BENCHPREP_CHAPTER_META[ch["code"]]
     style_label = (
         "quant + ti ba ii plus pro"
         if ch["style"] == "quant"
@@ -1153,7 +1223,7 @@ def build_unit_html(ch: dict[str, Any], *, day_part: int = 0) -> str:
         f"<div class=\"notion-callout callout-info\">"
         f"<span class=\"callout-icon\" data-icon=\"clock\"></span>"
         f"<div class=\"callout-body\">"
-        f"<div class=\"callout-title\">{escape(ch['code'].lower())} · {escape(ch['week'].lower())} · {escape(style_label)}</div>"
+        f"<div class=\"callout-title\">{escape(ch['code'].lower())} · est. {escape(bp['estimated_time'])} · {escape(style_label)}</div>"
         f"<p><strong>session scope:</strong> {escape(day_note)}.</p>"
         f"<p><strong>ti ba ii plus pro / sheet focus:</strong> {escape(ch['calc'])}</p>"
         f"</div></div>"
@@ -1203,12 +1273,16 @@ def build_curriculum() -> dict[str, Any]:
     for om in OBJECTIVES_META:
         dom_objs[om["domain_id"]].append(om["id"])
 
+    domain_order = {d["id"]: idx for idx, d in enumerate(DOMAINS)}
+    ordered_chapters = sorted(CHAPTERS, key=lambda c: domain_order[c["domain_id"]])
+
     total_units = 0
-    for m_idx, ch in enumerate(CHAPTERS, start=1):
+    for m_idx, ch in enumerate(ordered_chapters, start=1):
         code_slug = ch["code"].lower()
         mod_id = f"frm-{m_idx:02d}-{code_slug}"
         dom = dom_by_id[ch["domain_id"]]
         obj = obj_map[ch["obj_id"]]
+        bp = BENCHPREP_CHAPTER_META[ch["code"]]
 
         lo_entries: list[dict[str, str]] = []
         for lo_text in ch["los"]:
@@ -1229,7 +1303,7 @@ def build_curriculum() -> dict[str, Any]:
                     "title": f"{ch['code'].lower()} day 1: first half + examples + 6 mcqs",
                     "is_quiz": False,
                     "is_exercise": False,
-                    "url": "",
+                    "url": bp["url"],
                     "lo_items": lo_entries[:split],
                     "headings": [
                         {"title": "active reading prompts (no notes needed)"},
@@ -1244,7 +1318,7 @@ def build_curriculum() -> dict[str, Any]:
                     "title": f"{ch['code'].lower()} day 2: second half + full-chapter mcqs",
                     "is_quiz": False,
                     "is_exercise": False,
-                    "url": "",
+                    "url": bp["url"],
                     "lo_items": lo_entries[split:],
                     "headings": [
                         {"title": "active reading prompts (no notes needed)"},
@@ -1262,7 +1336,7 @@ def build_curriculum() -> dict[str, Any]:
                     "title": f"{ch['code'].lower()}: 2h active-reading cockpit",
                     "is_quiz": False,
                     "is_exercise": False,
-                    "url": "",
+                    "url": bp["url"],
                     "lo_items": lo_entries,
                     "headings": [
                         {"title": "active reading prompts (no notes needed)"},
@@ -1301,15 +1375,16 @@ def build_curriculum() -> dict[str, Any]:
             "index": m_idx,
             "code": ch["code"],
             "study_days": ch["study_days"],
+            "estimated_time": bp["estimated_time"],
             "title": mod_title,
             "icon": ch["icon"],
             "domain_id": dom["id"],
             "learning_path_title": dom["lp_title"],
-            "learning_path_url": "",
+            "learning_path_url": BENCHPREP_PLAN_URL,
             "linked_objective_ids": [obj["id"]],
             "unit_count": len(units),
             "image_count": 0,
-            "url": "",
+            "url": bp["url"],
             "gemini_prompt": (
                 f"You are a GARP FRM Part I (2027) exam coach.\n\n"
                 f"Test me on {ch['code']}: {ch['title']} ({dom['title']}, {dom['weight_label']} of exam).\n\n"
@@ -1374,7 +1449,7 @@ def build_curriculum() -> dict[str, Any]:
             "code": d["code"],
             "domain_id": d["id"],
             "title": d["lp_title"],
-            "url": "",
+            "url": BENCHPREP_PLAN_URL,
             "module_ids": lp_modules[d["lp_id"]],
         }
         for idx, d in enumerate(DOMAINS, start=1)
@@ -1387,7 +1462,7 @@ def build_curriculum() -> dict[str, Any]:
         "meta": {
             "exam_code": "FRM-P1-2027",
             "title": "GARP 2027 FRM Part I",
-            "subtitle": "All 62 Part I readings in optimal study order (QA -> FMP -> VRM -> FRM) with official 2027 Learning Objectives",
+            "subtitle": "All 62 Part I readings aligned to GARP Learning (FRM -> QA -> FMP -> VRM) with official 2027 Learning Objectives",
             "generated_at": now,
             "total_domains": len(domains_out),
             "total_objectives": len(objectives_out),
@@ -1398,8 +1473,8 @@ def build_curriculum() -> dict[str, Any]:
         "skills_measured": {
             "audience_html": (
                 "<p><strong>2027 GARP FRM Part I Exam:</strong> 100 equally weighted multiple-choice questions in 4 hours (May 8-13, 2027). "
-                "Recommended study sequence: <strong>Quantitative Analysis (20%) &rarr; Financial Markets and Products (30%) &rarr; "
-                "Valuation and Risk Models (30%) &rarr; Foundations of Risk Management (20%)</strong>.</p>"
+                "Aligned to GARP Learning sequence: <strong>Foundations of Risk Management (20%) &rarr; Quantitative Analysis (20%) &rarr; "
+                "Financial Markets and Products (30%) &rarr; Valuation and Risk Models (30%)</strong>.</p>"
             ),
         },
         "domains": domains_out,
@@ -1416,8 +1491,8 @@ def build_study_notes() -> dict[str, Any]:
         "generated_at": now,
         "paths": [
             {
-                "id": "lp-01",
-                "index": 1,
+                "id": "lp-02",
+                "index": 2,
                 "domain_id": "domain-qa",
                 "domain_code": "qa",
                 "weight_label": "20%",
@@ -1434,7 +1509,7 @@ def build_study_notes() -> dict[str, Any]:
                 ],
                 "modules": [
                     {
-                        "module_id": "frm-01-qa-01",
+                        "module_id": "frm-12-qa-1",
                         "index": 1,
                         "title": "Probability, Bayes & Moments (QA-1 to QA-5)",
                         "essential_concepts": [
@@ -1470,8 +1545,8 @@ def build_study_notes() -> dict[str, Any]:
                 ],
             },
             {
-                "id": "lp-02",
-                "index": 2,
+                "id": "lp-03",
+                "index": 3,
                 "domain_id": "domain-fmp",
                 "domain_code": "fmp",
                 "weight_label": "30%",
@@ -1488,7 +1563,7 @@ def build_study_notes() -> dict[str, Any]:
                 ],
                 "modules": [
                     {
-                        "module_id": "frm-23-fmp-08",
+                        "module_id": "frm-34-fmp-8",
                         "index": 1,
                         "title": "Futures Hedging, FX & Forward Pricing (FMP-8 to FMP-13)",
                         "essential_concepts": [
@@ -1526,8 +1601,8 @@ def build_study_notes() -> dict[str, Any]:
                 ],
             },
             {
-                "id": "lp-03",
-                "index": 3,
+                "id": "lp-04",
+                "index": 4,
                 "domain_id": "domain-vrm",
                 "domain_code": "vrm",
                 "weight_label": "30%",
@@ -1544,7 +1619,7 @@ def build_study_notes() -> dict[str, Any]:
                 ],
                 "modules": [
                     {
-                        "module_id": "frm-36-vrm-01",
+                        "module_id": "frm-47-vrm-1",
                         "index": 1,
                         "title": "VaR, Volatility, Credit, Fixed Income & BSM Greeks (VRM-1 to VRM-16)",
                         "essential_concepts": [
@@ -1580,8 +1655,8 @@ def build_study_notes() -> dict[str, Any]:
                 ],
             },
             {
-                "id": "lp-04",
-                "index": 4,
+                "id": "lp-01",
+                "index": 1,
                 "domain_id": "domain-frm",
                 "domain_code": "frm",
                 "weight_label": "20%",
@@ -1598,7 +1673,7 @@ def build_study_notes() -> dict[str, Any]:
                 ],
                 "modules": [
                     {
-                        "module_id": "frm-56-frm-05",
+                        "module_id": "frm-05-frm-5",
                         "index": 1,
                         "title": "CAPM Ratios, Disasters & Code of Conduct (FRM-1 to FRM-11)",
                         "essential_concepts": [

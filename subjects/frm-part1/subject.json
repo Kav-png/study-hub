@@ -131,6 +131,11 @@
     { "id": "concept-gov-crisis", "label": "governance & crises", "keywords": ["governance", "erm", "risk appetite", "disaster", "crisis", "barings", "ltcm", "enron", "code of conduct", "securitization"] }
   ],
   "links": [
+    { "label": "garp learning (#home)", "url": "https://garplearning.benchprep.com/app/frm27#home" },
+    { "label": "structured study plan", "url": "https://garplearning.benchprep.com/app/frm27#study-plan/structured" },
+    { "label": "curriculum errata", "url": "https://garplearning.benchprep.com/app/frm27#read/section/curriculum-errata" },
+    { "label": "practice exam #1", "url": "https://garplearning.benchprep.com/app/frm27#exams/take_full/450313/study_tasks/4114333" },
+    { "label": "practice exam #2", "url": "https://garplearning.benchprep.com/app/frm27#exams/take_full/450323/study_tasks/4114343" },
     { "label": "garp study materials", "url": "https://www.garp.org/frm/study-materials" },
     { "label": "garp exam logistics", "url": "https://www.garp.org/frm/exam-logistics" },
     { "label": "garp code of conduct", "url": "https://www.garp.org/code-of-conduct" }

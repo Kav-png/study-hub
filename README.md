@@ -68,7 +68,7 @@ study-hub/
 │   └── push_notebooklm.py             # Strictly local-only NotebookLM exporter
 ├── tests/                             # Zero-dep unittest suite (env detection, Python vs JS parity, HTTP security)
 ├── core/                              # FOLDER 1: Shared Universal Engine (single source of truth)
-│   ├── backend/                       # auth, config, gemini, progress, prompts, ai_flows, notebooklm, registry, gcal, planner, http_app
+│   ├── backend/                       # auth, config, gemini, progress, prompts, ai_flows, notebooklm, registry, gcal, planner, mcp, mcp_oauth, http_app
 │   ├── data/                          # config.json (chmod 0600, gitignored), usage.json & conversations.json
 │   └── web/                           # Universal SPA shell, CSS, vendored offline KaTeX & Mermaid, ES modules
 ├── launcher/                          # FOLDER 2: PS5-Style Spatial Home Screen (/)
@@ -109,4 +109,13 @@ See [`deploy/ci-cd-guide.md`](./deploy/ci-cd-guide.md) for environment variables
 ## 6. Deadlines & Google Calendar
 
 - `core/backend/planner.py`: deterministic study-plan builder (`POST /api/<slug>/plan/rebuild`) plus custom deadlines (`plan/deadline-save|toggle|delete`).
-- `core/backend/gcal.py`: stdlib Google Calendar & Tasks sync with incremental event diffing (`gcal_last_pushed_at`) and one-click RFC 5545 `.ics` export (`GET /api/<slug>/cal/export.ics`). Credentials and refresh tokens stay locally in `core/data/gcal.json` (`chmod 0600`, git-ignored).
+- `core/backend/gcal.py`: stdlib Google Calendar & Tasks sync with incremental event diffing (`gcal_last_pushed_at`), idempotent Google Tasks sync, and one-click RFC 5545 `.ics` export (`GET /api/<slug>/cal/export.ics`). Credentials and refresh tokens stay locally in `core/data/gcal.json` (`chmod 0600`, git-ignored).
+
+---
+
+## 7. Gemini UI & MCP Integration
+
+- `core/backend/mcp.py` & `core/backend/mcp_oauth.py`: zero-dependency Streamable HTTP MCP server at `POST /mcp` with OAuth 2.1 + PKCE + Dynamic Client Registration (`/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`).
+- **Read-only Study Hub access:** `list_subjects`, `get_schedule_and_deadlines`, `get_progress_summary`, `get_priority_topics`, `get_curriculum`, `get_study_notes`, `get_resources`, `get_error_log`, `get_content_pack`, `export_schedule_ics`, plus `studyhub://` MCP resources (`mcp:read`).
+- **Google Calendar & Tasks sync:** read-only `get_google_calendar_and_tasks` (`mcp:read`) and write sync tools `sync_study_plan_to_google_calendar`, `sync_study_items_to_google_tasks`, `create_google_task`, `update_google_task_status`, `delete_google_task` (`mcp:gcal`).
+- **Local vs Hosted:** When auth is disabled locally (`STUDY_HUB_ENV=local`), `POST /mcp` works without OAuth (`http://127.0.0.1:8750/mcp`). When hosted with Google OAuth or `ACCESS_CODE`, `/mcp` requires a Bearer token issued via OAuth 2.1/DCR (never cookies).

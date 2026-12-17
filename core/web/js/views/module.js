@@ -183,6 +183,13 @@ export function renderModulePage(modId) {
         key: "path",
         valueHtml: `<span>${escapeHtml(mod.learning_path_title)}</span>${domain ? `<span class="domain-weight-badge">${escapeHtml(domain.code)} · ${escapeHtml(domain.weight_label)}</span>` : ""}`,
       },
+      mod.estimated_time
+        ? {
+            icon: "clock",
+            key: "est. time",
+            valueHtml: `<span class="weight-tag">${escapeHtml(mod.estimated_time)}</span>`,
+          }
+        : null,
       {
         icon: "target",
         key: "objectives",

@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "generated_at": "2026-12-15T13:20:26Z",
+  "generated_at": "2026-12-17T10:15:18Z",
   "paths": [
     {
-      "id": "lp-01",
-      "index": 1,
+      "id": "lp-02",
+      "index": 2,
       "domain_id": "domain-qa",
       "domain_code": "qa",
       "weight_label": "20%",
@@ -25,7 +25,7 @@
       ],
       "modules": [
         {
-          "module_id": "frm-01-qa-01",
+          "module_id": "frm-12-qa-1",
           "index": 1,
           "title": "Probability, Bayes & Moments (QA-1 to QA-5)",
           "essential_concepts": [
@@ -71,8 +71,8 @@
       ]
     },
     {
-      "id": "lp-02",
-      "index": 2,
+      "id": "lp-03",
+      "index": 3,
       "domain_id": "domain-fmp",
       "domain_code": "fmp",
       "weight_label": "30%",
@@ -94,7 +94,7 @@
       ],
       "modules": [
         {
-          "module_id": "frm-23-fmp-08",
+          "module_id": "frm-34-fmp-8",
           "index": 1,
           "title": "Futures Hedging, FX & Forward Pricing (FMP-8 to FMP-13)",
           "essential_concepts": [
@@ -142,8 +142,8 @@
       ]
     },
     {
-      "id": "lp-03",
-      "index": 3,
+      "id": "lp-04",
+      "index": 4,
       "domain_id": "domain-vrm",
       "domain_code": "vrm",
       "weight_label": "30%",
@@ -164,7 +164,7 @@
       ],
       "modules": [
         {
-          "module_id": "frm-36-vrm-01",
+          "module_id": "frm-47-vrm-1",
           "index": 1,
           "title": "VaR, Volatility, Credit, Fixed Income & BSM Greeks (VRM-1 to VRM-16)",
           "essential_concepts": [
@@ -210,8 +210,8 @@
       ]
     },
     {
-      "id": "lp-04",
-      "index": 4,
+      "id": "lp-01",
+      "index": 1,
       "domain_id": "domain-frm",
       "domain_code": "frm",
       "weight_label": "20%",
@@ -231,7 +231,7 @@
       ],
       "modules": [
         {
-          "module_id": "frm-56-frm-05",
+          "module_id": "frm-05-frm-5",
           "index": 1,
           "title": "CAPM Ratios, Disasters & Code of Conduct (FRM-1 to FRM-11)",
           "essential_concepts": [

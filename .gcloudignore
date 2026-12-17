@@ -1,0 +1,22 @@
+# Git & local runtime state (keep .gitignore, .dockerignore, and tests/ for Cloud Build validation)
+.git/
+local-data/
+
+# Local secrets, env overrides & personal runtime state
+.env
+.env.*
+!.env.example
+core/data/config.json
+core/data/gcal.json
+core/data/usage.json
+core/data/conversations.json
+subjects/*/data/progress.json
+
+# Caches, logs & OS artifacts
+__pycache__/
+.pytest_cache/
+**/__pycache__/
+**/*.pyc
+**/*.tmp
+**/*.log
+**/.DS_Store

@@ -13,6 +13,7 @@ Sync model:
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -23,8 +24,8 @@ from typing import Any
 
 from core.backend import auth
 from core.backend.config import SHARED_DATA_DIR, ApiError, atomic_write_json, utc_now
-from core.backend.planner import _s, handle_plan_rebuild
-from core.backend.progress import ensure_default_deadlines, update_progress
+from core.backend.planner import _s, build_plan, handle_plan_rebuild, remaining_modules
+from core.backend.progress import _lock_for, default_progress, ensure_default_deadlines, update_progress
 
 GCAL_PATH = SHARED_DATA_DIR / "gcal.json"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -303,6 +304,69 @@ def _event(slug: str, key: str, title: str, desc: str, day: str, hhmm: str, minu
     }
 
 
+def _load_progress_readonly(ctx: Any) -> dict[str, Any]:
+    """Load progress without mutating or creating disk files, merging unseeded default_deadlines in memory."""
+    path = ctx.progress_path
+    with _lock_for(path):
+        if not path.exists():
+            prog = default_progress()
+        else:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                raw = {}
+            prog = {**default_progress(), **(raw if isinstance(raw, dict) else {})}
+    defaults = ctx.manifest.get("default_deadlines") or []
+    if not defaults or prog.get("deadlines_seeded"):
+        return prog
+
+    existing = [dict(d) for d in (prog.get("deadlines") or []) if isinstance(d, dict)]
+    seen_ids = {str(d.get("id") or "") for d in existing if d.get("id")}
+    seen_keys = {(str(d.get("title") or "").strip().lower(), str(d.get("date") or "").strip()) for d in existing}
+    for idx, raw in enumerate(defaults):
+        if not isinstance(raw, dict):
+            continue
+        title = str(raw.get("title") or "").strip()[:120]
+        due = str(raw.get("date") or "").strip()
+        if not title or not re.match(r"^\d{4}-\d{2}-\d{2}$", due):
+            continue
+        dl_id = str(raw.get("id") or "").strip() or f"default-{idx + 1}"
+        key = (title.lower(), due)
+        if dl_id in seen_ids or key in seen_keys:
+            continue
+        seen_ids.add(dl_id)
+        seen_keys.add(key)
+        existing.append({
+            "id": dl_id,
+            "title": title,
+            "date": due,
+            "time": str(raw.get("time") or "").strip(),
+            "note": str(raw.get("note") or "").strip()[:300],
+            "done": False,
+        })
+    existing.sort(key=lambda d: (d.get("date", ""), d.get("time", "")))
+    return {**prog, "deadlines": existing}
+
+
+def _resolve_plan_readonly(ctx: Any, prog: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Return (study_plan, source) without writing to disk ('saved', 'preview', or 'none')."""
+    plan = prog.get("study_plan") or {}
+    if plan.get("days"):
+        return plan, "saved"
+    exam_raw = str(ctx.manifest.get("exam_date") or "").strip()
+    if not exam_raw:
+        return {}, "none"
+    try:
+        exam = date.fromisoformat(exam_raw)
+    except ValueError:
+        return {}, "none"
+    daily_target = int(ctx.manifest.get("daily_target") or 2)
+    review_weekdays = tuple(ctx.manifest.get("review_weekdays") or ())
+    rem = remaining_modules(ctx.curriculum, prog.get("read_units") or {})
+    built = build_plan(rem, date.today(), exam, daily_target, review_weekdays=review_weekdays)
+    return {"exam_date": exam.isoformat(), **built, "source": "preview"}, "preview"
+
+
 def _ensure_fresh_plan(ctx: Any, prog: dict[str, Any], *, rebuild_first: bool = False) -> dict[str, Any]:
     plan = prog.get("study_plan") or {}
     if (rebuild_first or not (plan.get("days") or [])) and ctx.manifest.get("exam_date"):
@@ -340,6 +404,39 @@ def _module_lo_preview(mod: dict[str, Any] | None, read_units: dict[str, Any]) -
     return los[:8]
 
 
+def _format_plan_day(
+    subject: str,
+    d: dict[str, Any],
+    mods: dict[str, dict[str, Any]],
+    read_units: dict[str, Any],
+) -> tuple[str, str, str, list[str]]:
+    """Return (kind, summary, description, module_names) for a study-plan day."""
+    kind = d.get("kind") or ("study" if d.get("module_ids") else "review")
+    note = str(d.get("note") or "").strip()
+    if kind == "exam":
+        return kind, f"EXAM: {subject}", "good luck. you have been preparing for this.", []
+    if d.get("module_ids"):
+        m_ids = list(d["module_ids"])
+        names = [_module_display(mods.get(m), m) for m in m_ids]
+        first_label = names[0]
+        day_tag = ""
+        if note.startswith("day "):
+            day_tag = f" ({note.split('—', 1)[0].strip()})"
+        if len(names) == 1:
+            summary = f"[{subject}] {first_label}{day_tag}"
+        else:
+            summary = f"[{subject}] {first_label} +{len(names) - 1} more"
+        lo_lines = _module_lo_preview(mods.get(m_ids[0]), read_units)
+        desc_parts = [p for p in [note, "\n".join(names)] if p]
+        if lo_lines:
+            desc_parts.append("Key LOs:\n" + "\n".join(f"- {lo}" for lo in lo_lines))
+        return "study", summary[:180], "\n\n".join(desc_parts), names
+    if kind == "review":
+        short_cue = note.split(",")[0].strip() if note else "spaced review"
+        return "review", f"[{subject}] review: {short_cue}"[:180], note or "flashcards, unit quizzes and weak spots.", []
+    return kind, "", "", []
+
+
 def _build_wanted_events(
     ctx: Any,
     prog: dict[str, Any],
@@ -365,39 +462,21 @@ def _build_wanted_events(
         day = d.get("date", "")
         if day < today:
             continue
-        kind = d.get("kind") or ("study" if d.get("module_ids") else "review")
+        kind, summary, desc, _names = _format_plan_day(subject, d, mods, read_units)
         if cutoff and kind in ("study", "review") and day > cutoff:
             continue
-        note = str(d.get("note") or "").strip()
         if kind == "exam":
             wanted[f"exam:{day}"] = _event(
-                slug, f"exam:{day}", f"EXAM: {subject}", "good luck. you have been preparing for this.",
+                slug, f"exam:{day}", summary, desc,
                 day, study_time, exam_dur, tz, [10080, 4320, 1440, 120],
             )
         elif d.get("module_ids"):
-            m_ids = list(d["module_ids"])
-            names = [_module_display(mods.get(m), m) for m in m_ids]
-            first_label = names[0]
-            day_tag = ""
-            if note.startswith("day "):
-                day_tag = f" ({note.split('—', 1)[0].strip()})"
-            if len(names) == 1:
-                summary = f"[{subject}] {first_label}{day_tag}"
-            else:
-                summary = f"[{subject}] {first_label} +{len(names) - 1} more"
-            lo_lines = _module_lo_preview(mods.get(m_ids[0]), read_units)
-            desc_parts = [p for p in [note, "\n".join(names)] if p]
-            if lo_lines:
-                desc_parts.append("Key LOs:\n" + "\n".join(f"- {lo}" for lo in lo_lines))
             wanted[f"plan:{day}"] = _event(
-                slug, f"plan:{day}", summary[:180], "\n\n".join(desc_parts), day, study_time, study_dur, tz, [30, 600],
+                slug, f"plan:{day}", summary, desc, day, study_time, study_dur, tz, [30, 600],
             )
         elif kind == "review":
-            short_cue = note.split(",")[0].strip() if note else "spaced review"
             wanted[f"plan:{day}"] = _event(
-                slug, f"plan:{day}", f"[{subject}] review: {short_cue}"[:180],
-                note or "flashcards, unit quizzes and weak spots.",
-                day, study_time, review_dur, tz, [30],
+                slug, f"plan:{day}", summary, desc, day, study_time, review_dur, tz, [30],
             )
     deadline_items = [d for d in (prog.get("deadlines") or []) if isinstance(d, dict) and not d.get("done") and d.get("date", "") >= today]
     for dl in deadline_items:
@@ -460,6 +539,126 @@ def push_plan(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"created": created, "updated": updated, "unchanged": unchanged, "removed": removed, "total": len(wanted), "progress": prog_out}
 
 
+def _task_note_with_marker(body_text: str, marker: str) -> str:
+    clean = (body_text or "").strip()
+    if not clean:
+        return marker[:1000]
+    max_body = max(0, 1000 - len(marker) - 2)
+    return f"{clean[:max_body].rstrip()}\n\n{marker}"
+
+
+def sync_tasks(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    """Idempotently sync open deadlines (and optional upcoming study days) to default Google Tasks."""
+    today_dt = date.today()
+    today = today_dt.isoformat()
+    try:
+        horizon_days = max(0, min(365, int(body.get("horizon_days") or 0)))
+    except (TypeError, ValueError):
+        horizon_days = 0
+    include_study_days = bool(body.get("include_study_days"))
+    try:
+        study_days_ahead = max(1, min(14, int(body.get("study_days_ahead") or 7)))
+    except (TypeError, ValueError):
+        study_days_ahead = 7
+
+    prog = _load_progress_readonly(ctx)
+    subject = str(ctx.manifest.get("short_name") or ctx.slug)
+    dl_cutoff = (today_dt + timedelta(days=horizon_days)).isoformat() if horizon_days > 0 else ""
+
+    wanted: dict[str, dict[str, str]] = {}
+    for dl in prog.get("deadlines") or []:
+        if not isinstance(dl, dict) or dl.get("done"):
+            continue
+        due = str(dl.get("date") or "")[:10]
+        if not due or due < today:
+            continue
+        if dl_cutoff and due > dl_cutoff:
+            continue
+        dl_id = str(dl.get("id") or "").strip()
+        if not dl_id:
+            continue
+        marker = f"[studyhub:{ctx.slug}:deadline:{dl_id}]"
+        title = f"[{subject}] {str(dl.get('title') or '').strip()}"[:200]
+        note_parts = []
+        if dl.get("time"):
+            note_parts.append(f"due time: {dl['time']}")
+        if dl.get("note"):
+            note_parts.append(str(dl["note"]).strip())
+        wanted[marker] = {
+            "title": title,
+            "due": due,
+            "notes": _task_note_with_marker("\n".join(note_parts), marker),
+        }
+
+    if include_study_days:
+        effective_days = min(horizon_days, study_days_ahead) if horizon_days > 0 else study_days_ahead
+        study_cutoff = (today_dt + timedelta(days=effective_days)).isoformat()
+        plan, _ = _resolve_plan_readonly(ctx, prog)
+        mods = {m["id"]: m for m in (ctx.curriculum.get("modules") or [])}
+        read_units = prog.get("read_units") or {}
+        for d in plan.get("days") or []:
+            day = str(d.get("date") or "")[:10]
+            if not day or day < today or day > study_cutoff:
+                continue
+            kind, summary, _desc, names = _format_plan_day(subject, d, mods, read_units)
+            if not summary:
+                continue
+            marker = f"[studyhub:{ctx.slug}:{'exam' if kind == 'exam' else 'plan'}:{day}]"
+            note_lines = [p for p in [str(d.get("note") or "").strip(), ", ".join(names)] if p]
+            wanted[marker] = {
+                "title": summary[:200],
+                "due": day,
+                "notes": _task_note_with_marker("\n".join(note_lines), marker),
+            }
+
+    existing_items = _gapi("GET", f"{TASKS_API}/lists/@default/tasks", params={
+        "showCompleted": "true", "showHidden": "true", "maxResults": 100,
+    }).get("items") or []
+    marker_re = re.compile(rf"\[studyhub:{re.escape(ctx.slug)}:(?:deadline|plan|exam):[^\]\s]+\]")
+    existing: dict[str, dict[str, Any]] = {}
+    for t in existing_items:
+        notes_txt = str(t.get("notes") or "")
+        if m := marker_re.search(notes_txt):
+            existing[m.group(0)] = t
+
+    created = updated = unchanged = 0
+    for marker, item in wanted.items():
+        cur = existing.get(marker)
+        if cur:
+            cur_sig = (
+                str(cur.get("title") or "").strip(),
+                str(cur.get("due") or "")[:10],
+                str(cur.get("notes") or "").strip(),
+            )
+            want_sig = (item["title"].strip(), item["due"][:10], item["notes"].strip())
+            if cur_sig == want_sig:
+                unchanged += 1
+            else:
+                patch = {
+                    "title": item["title"],
+                    "notes": item["notes"],
+                    "due": f"{item['due']}T00:00:00.000Z",
+                }
+                _gapi("PATCH", f"{TASKS_API}/lists/@default/tasks/{urllib.parse.quote(str(cur['id']))}", patch)
+                updated += 1
+        else:
+            payload = {
+                "title": item["title"],
+                "notes": item["notes"],
+                "due": f"{item['due']}T00:00:00.000Z",
+            }
+            _gapi("POST", f"{TASKS_API}/lists/@default/tasks", payload)
+            created += 1
+
+    return {
+        "slug": ctx.slug,
+        "created": created,
+        "updated": updated,
+        "unchanged": unchanged,
+        "total": len(wanted),
+    }
+
+
 def _ics_escape(val: str) -> str:
     return (
         str(val or "")
@@ -475,13 +674,7 @@ def _ics_dt(iso_dt: str) -> str:
     return iso_dt.replace("-", "").replace(":", "")[:15]
 
 
-def build_ics(ctx: Any, *, study_time: str = "09:00", tz: str = "", horizon_days: int = 0) -> tuple[str, str]:
-    if len(study_time) != 5 or study_time[2] != ":":
-        study_time = "09:00"
-    today = date.today().isoformat()
-    prog = ensure_default_deadlines(ctx)
-    prog = _ensure_fresh_plan(ctx, prog, rebuild_first=False)
-    wanted = _build_wanted_events(ctx, prog, today=today, study_time=study_time, tz=tz, horizon_days=horizon_days)
+def _render_ics(ctx: Any, wanted: dict[str, dict[str, Any]], *, today: str, tz: str = "") -> tuple[str, str]:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = [
         "BEGIN:VCALENDAR",
@@ -516,6 +709,27 @@ def build_ics(ctx: Any, *, study_time: str = "09:00", tz: str = "", horizon_days
         lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
     return f"{ctx.slug}-study-calendar.ics", "\r\n".join(lines) + "\r\n"
+
+
+def build_read_only_ics(ctx: Any, *, study_time: str = "09:00", tz: str = "", horizon_days: int = 0) -> tuple[str, str]:
+    if len(study_time) != 5 or study_time[2] != ":":
+        study_time = "09:00"
+    today = date.today().isoformat()
+    prog = _load_progress_readonly(ctx)
+    plan, _ = _resolve_plan_readonly(ctx, prog)
+    prog_view = {**prog, "study_plan": plan} if plan else prog
+    wanted = _build_wanted_events(ctx, prog_view, today=today, study_time=study_time, tz=tz, horizon_days=horizon_days)
+    return _render_ics(ctx, wanted, today=today, tz=tz)
+
+
+def build_ics(ctx: Any, *, study_time: str = "09:00", tz: str = "", horizon_days: int = 0) -> tuple[str, str]:
+    if len(study_time) != 5 or study_time[2] != ":":
+        study_time = "09:00"
+    today = date.today().isoformat()
+    prog = ensure_default_deadlines(ctx)
+    prog = _ensure_fresh_plan(ctx, prog, rebuild_first=False)
+    wanted = _build_wanted_events(ctx, prog, today=today, study_time=study_time, tz=tz, horizon_days=horizon_days)
+    return _render_ics(ctx, wanted, today=today, tz=tz)
 
 
 # --- HTTP glue for oauth browser redirects --------------------------------------------------------------------

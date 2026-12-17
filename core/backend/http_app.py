@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
-from core.backend import ai_flows, auth, gcal, notebooklm, planner, progress
+from core.backend import ai_flows, auth, gcal, mcp, mcp_oauth, notebooklm, planner, progress
 from core.backend.config import (
     LAUNCHER_DIR, WEB_DIR, ApiError, get_app_version, get_env_name, is_local_env, load_config, public_config_info, save_config,
 )
@@ -357,6 +357,10 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             self.send_header("Location", next_path)
             self.end_headers()
             return
+        if mcp_oauth.handle_oauth_get(self, path, qs):
+            return
+        if mcp.handle_mcp_get(self, path):
+            return
         if auth.handle_auth_get(self, path, qs):
             return
         if not self._require_auth(path, is_get=True):
@@ -464,6 +468,10 @@ class StudyHubHandler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if auth.handle_auth_post(self, path):
             return
+        if mcp_oauth.handle_oauth_post(self, path):
+            return
+        if mcp.handle_mcp_post(self, path):
+            return
         if not self._require_auth(path, is_get=False):
             return
         if path == "/api/subjects/create":
@@ -483,6 +491,21 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             if handler := SUBJECT_POST_ROUTES.get(rest):
                 return self._run_api(lambda: handler(ctx, self._read_json_body()))
         self._send_json({"error": f"unknown endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)
+
+    def do_DELETE(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if mcp.handle_mcp_delete(self, path):
+            return
+        self._send_json({"error": f"method not allowed: {path}"}, status=HTTPStatus.METHOD_NOT_ALLOWED)
+
+    def do_OPTIONS(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/mcp" or path.startswith("/.well-known/") or path.startswith("/oauth/"):
+            mcp_oauth.send_cors_preflight(self)
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8750, rebuild: bool = False) -> None:

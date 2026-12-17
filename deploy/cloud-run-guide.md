@@ -85,3 +85,15 @@ Cloud Run service defaults recommended:
 - Signing in with any Google account outside `ALLOWED_EMAILS` returns `403 Access Denied`.
 - Cookies are `HttpOnly; SameSite=Lax; Secure` (over HTTPS) and signed with HMAC-SHA256 (`SESSION_SECRET`).
 - Sign out anytime by visiting `/auth/logout`.
+
+---
+
+## 5. Connecting Gemini UI via Remote MCP
+
+Study Hub exposes a Streamable HTTP MCP server at `https://<your-service-url>/mcp` protected by OAuth 2.1 + PKCE + Dynamic Client Registration (DCR):
+
+1. Ensure `SESSION_SECRET` is configured via Secret Manager so OAuth client registrations and tokens survive Cloud Run cold starts.
+2. If you want Gemini to read/sync Google Calendar and Google Tasks, open any Study Hub workspace's **calendar** view once and complete the Google Calendar OAuth connection (`gcal.json`).
+3. In `gemini.google.com`, go to **Settings -> Connected Apps -> Custom apps -> Add a custom app** and enter `https://<your-service-url>/mcp`.
+4. Complete the Study Hub sign-in + MCP consent prompt to authorize `mcp:read` (read-only Study Hub dates, progress, notes, and resources) and `mcp:gcal` (Google Calendar and Google Tasks sync).
+5. If your client requires pre-registered OAuth credentials instead of DCR, set `MCP_OAUTH_CLIENT_ID`, `MCP_OAUTH_CLIENT_SECRET`, and optionally `MCP_OAUTH_REDIRECT_URIS`.

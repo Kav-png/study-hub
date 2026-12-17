@@ -150,6 +150,8 @@ def _base_url(headers: Any) -> str:
 
 def _safe_next_path(raw: str) -> str:
     p = (raw or "/").strip()
+    if "\r" in p or "\n" in p:
+        return "/"
     if not p.startswith("/") or p.startswith("//") or p in ("/auth/login", "/auth/callback", "/auth/logout", "/auth/code"):
         return "/"
     return p
