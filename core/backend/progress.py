@@ -17,7 +17,7 @@ PROGRESS_DICT_KEYS = (
     "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
     "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "unit_checklists", "checklist_quizzes",
     "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
-    "source_materials", "voice_reflections",
+    "source_materials", "voice_reflections", "voice_asks",
 )
 _RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
 

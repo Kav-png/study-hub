@@ -533,6 +533,7 @@ class PlannerAndCockpitTests(unittest.TestCase):
             "summary": "Good start on the core idea.",
             "covered_well": ["Explained basic risk intuition"],
             "missed_points": ["Mentioned confidence level"],
+            "followups": ["Why does 99% VaR exceed 95% VaR?", "How is ES different from VaR?"],
             "next_prompt": "Try explaining what confidence level means here.",
             "understanding_level": "getting_there",
         }
@@ -574,6 +575,27 @@ class PlannerAndCockpitTests(unittest.TestCase):
 
             del_res = progress.handle_voice_reflect_delete(ctx, {"unit_id": unit["id"], "session_id": sid})
             self.assertTrue(del_res["removed"])
+            self.assertEqual(len(r1["turn"]["feedback"]["followups"]), 2)
+
+        ask_payload = {
+            "heard_question": "What is expected shortfall?",
+            "answer": "Expected shortfall averages losses beyond the VaR threshold.",
+            "followups": ["Give a quick numerical example"],
+        }
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "call_gemini_json", return_value=ask_payload):
+            va1 = ai_flows.handle_voice_ask(
+                ctx,
+                {"module_id": mod["id"], "unit_id": unit["id"], "audio_base64": fake_audio, "mime_type": "audio/webm"},
+            )
+            self.assertEqual(va1["turn"]["question"], "What is expected shortfall?")
+            self.assertEqual(va1["turn"]["followups"], ["Give a quick numerical example"])
+
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "call_gemini_tts", return_value={"audio_base64": "UklGRg==", "mime_type": "audio/wav"}):
+            tts_res = ai_flows.handle_tts(ctx, {"text": "Hello learner", "model": "gemini-2.5-flash-preview-tts", "voice": "Kore"})
+            self.assertEqual(tts_res["mime_type"], "audio/wav")
+            self.assertEqual(tts_res["voice"], "Kore")
 
 
 if __name__ == "__main__":

@@ -80,6 +80,8 @@ SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
     "/gemini/reschedule-plan": ai_flows.handle_reschedule_plan,
     "/gemini/ask": ai_flows.handle_ask_selection,
     "/gemini/voice-reflect": ai_flows.handle_voice_reflect,
+    "/gemini/voice-ask": ai_flows.handle_voice_ask,
+    "/gemini/tts": ai_flows.handle_tts,
     "/gemini/flashcard": ai_flows.handle_ai_flashcard,
     "/gemini/grade-proof": ai_flows.handle_grade_proof,
     "/gemini/explain": ai_flows.handle_explain,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import calendar, json, re, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, calendar, json, re, struct, threading, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any
@@ -266,6 +266,80 @@ def call_gemini_api(
     if not text:
         raise RuntimeError("Gemini API returned an empty response.")
     return text
+
+
+def _pcm_to_wav_b64(pcm_b64: str, sample_rate: int = 24000) -> str:
+    raw = base64.b64decode(pcm_b64)
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + len(raw), b"WAVE", b"fmt ", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16, b"data", len(raw),
+    )
+    return base64.b64encode(header + raw).decode("ascii")
+
+
+def call_gemini_tts(
+    *,
+    api_key: str,
+    model: str,
+    text: str,
+    voice_name: str = "Kore",
+    action: str = "tts",
+    subject: str = "",
+    item_id: str = "",
+    item_title: str = "",
+) -> dict[str, str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+        },
+    }
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+
+    t0 = time.perf_counter()
+    req_id = f"req-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{int((t0 * 1000) % 10000):04d}"
+    meta = {"action": action, "subject": subject, "item_id": item_id, "item_title": item_title, "model": model}
+    elapsed_ms = lambda: int((time.perf_counter() - t0) * 1000)
+
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        try:
+            err_msg = json.loads(err_body).get("error", {}).get("message") or err_body
+        except json.JSONDecodeError:
+            err_msg = err_body
+        append_usage_record(_usage_entry(req_id, meta, "error", elapsed_ms(), error=f"HTTP {exc.code}: {err_msg[:260]}"))
+        raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {err_msg}") from exc
+    except urllib.error.URLError as exc:
+        append_usage_record(_usage_entry(req_id, meta, "error", elapsed_ms(), error=f"Network error: {exc.reason}"))
+        raise RuntimeError(f"Network error contacting Gemini TTS: {exc.reason}") from exc
+
+    u = payload.get("usageMetadata") or {}
+    in_t, out_t = int(u.get("promptTokenCount") or 0), int(u.get("candidatesTokenCount") or 0)
+    tot_t = int(u.get("totalTokenCount") or (in_t + out_t))
+    candidates = payload.get("candidates") or []
+    parts = (candidates[0].get("content", {}).get("parts") or []) if candidates else []
+    inline = next((p.get("inlineData") for p in parts if isinstance(p, dict) and p.get("inlineData")), None)
+    data_b64 = str((inline or {}).get("data") or "").strip()
+    mime = str((inline or {}).get("mimeType") or "audio/L16;rate=24000").lower()
+
+    append_usage_record(_usage_entry(
+        req_id, meta, "ok" if data_b64 else "error", elapsed_ms(),
+        input_tokens=in_t, output_tokens=out_t, total_tokens=tot_t,
+        cost_usd=estimate_cost_usd(model, in_t, out_t),
+        error="" if data_b64 else "Empty audio from Gemini TTS",
+    ))
+    if not data_b64:
+        raise RuntimeError("Gemini TTS returned no audio.")
+    if "l16" in mime or "pcm" in mime:
+        m_rate = re.search(r"rate=(\d+)", mime)
+        rate = int(m_rate.group(1)) if m_rate else 24000
+        return {"audio_base64": _pcm_to_wav_b64(data_b64, rate), "mime_type": "audio/wav"}
+    return {"audio_base64": data_b64, "mime_type": mime.split(";")[0]}
 
 
 _LATEX_CTRL_FIX_RE = re.compile(

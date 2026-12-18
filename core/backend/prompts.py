@@ -816,10 +816,12 @@ def build_voice_reflection_prompts(
         "2. Gently point out key ideas or nuances from the unit they missed or should clarify next.\n"
         "3. If prior attempts exist in this session, recognize progress on earlier gaps and focus on what remains.\n"
         "4. Give 1 short, friendly nudge for what to try explaining next if they tap the mic again (or empty string if solid).\n"
+        "5. Include 2-3 short follow-up questions the learner could explore next to deepen or test their understanding.\n"
         'Return VALID JSON matching this exact schema:\n'
         '{"summary": "<1-2 warm sentences on how their explanation went>", '
         '"covered_well": ["<concise point they explained well>"], '
         '"missed_points": ["<concise key idea from the unit they missed or need to work on>"], '
+        '"followups": ["<short follow-up question to explore next>"], '
         '"next_prompt": "<1 short gentle prompt for their next attempt, or empty string if solid>", '
         '"understanding_level": "starting | getting_there | solid"}'
     )
@@ -835,5 +837,39 @@ def build_voice_reflection_prompts(
         f"{prior_block}\n"
         f"UNIT CONTENT:\n{unit_content[:16000]}\n\n"
         "Listen to the learner's attached audio explanation and return the JSON feedback now."
+    )
+    return sys_p, user_p
+
+
+def build_voice_ask_prompts(
+    unit_title: str,
+    unit_content: str,
+    prior_turns: list[dict[str, Any]] | None = None,
+    subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    sys_p = (
+        f"You are a clear, patient {p['role']} answering a learner's spoken question about the unit they are reading.\n"
+        "Rules:\n"
+        "1. Answer their spoken question directly, concisely, and in plain language first, then add depth if helpful.\n"
+        "2. Use crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display for any math, and backticks for code.\n"
+        "3. Include 2-3 short, natural follow-up questions they can tap next to keep exploring.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"heard_question": "<short 4-12 word summary of what they asked>", '
+        '"answer": "<clear, concise markdown + LaTeX answer>", '
+        '"followups": ["<short follow-up question 1>", "<short follow-up question 2>"]}'
+    )
+    prior_lines: list[str] = []
+    for t in (prior_turns or [])[-4:]:
+        if t.get("question"):
+            prior_lines.append(f"Q: {t['question']}")
+        if t.get("answer"):
+            prior_lines.append(f"A: {str(t['answer'])[:300]}")
+    prior_block = ("\nRECENT Q&A IN THIS SESSION:\n" + "\n".join(prior_lines) + "\n") if prior_lines else ""
+    user_p = (
+        f"Unit: {unit_title}\n"
+        f"{prior_block}\n"
+        f"UNIT CONTENT:\n{unit_content[:16000]}\n\n"
+        "Listen to the learner's spoken question (or read their text question if provided) and return the JSON response now."
     )
     return sys_p, user_p

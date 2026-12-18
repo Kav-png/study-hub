@@ -10,14 +10,14 @@ from http import HTTPStatus
 from typing import Any
 
 from core.backend.config import ApiError, get_model_cost_info, load_config, require_api_key, resolve_cheapest_model, utc_now
-from core.backend.gemini import call_gemini_api, call_gemini_json, load_conversations, upsert_conversation
+from core.backend.gemini import call_gemini_api, call_gemini_json, call_gemini_tts, load_conversations, upsert_conversation
 from core.backend.progress import _record_assessment_in_place, _s, compute_bullet_retention, load_progress, parse_feedback_payload, update_progress
 from core.backend.prompts import (
     _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts,
     build_explain_prompts, build_flashcard_draft_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
-    build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts, build_voice_reflection_prompts,
+    build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts, build_voice_ask_prompts, build_voice_reflection_prompts,
     clean_str_list, extract_structured_paragraphs, gather_item_context, require_item, require_unit, strip_html_tags,
 )
 
@@ -1284,6 +1284,7 @@ def handle_voice_reflect(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         "summary": _s(parsed, "summary"),
         "covered_well": clean_str_list(parsed.get("covered_well"))[:8],
         "missed_points": clean_str_list(parsed.get("missed_points"))[:8],
+        "followups": clean_str_list(parsed.get("followups"))[:4],
         "next_prompt": _s(parsed, "next_prompt"),
         "understanding_level": lvl,
     }
@@ -1319,3 +1320,108 @@ def handle_voice_reflect(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
 
     prog, saved_session = update_progress(ctx.progress_path, persist)
     return {"session": saved_session, "turn": turn, "progress": prog}
+
+
+def handle_voice_ask(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    module_id, unit_id = _s(body, "module_id"), _s(body, "unit_id")
+    session_id = _s(body, "session_id")
+    question_text = _s(body, "question")[:1600]
+    audio_b64 = str(body.get("audio_base64") or "").strip()
+    raw_mime = _s(body, "mime_type", "audio/webm").split(";")[0].strip().lower()
+    if not audio_b64 and not question_text:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "speak or type a question first.")
+    if len(audio_b64) > 14_000_000:
+        raise ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "voice recording is too long; keep each question under a few minutes.")
+    if not raw_mime.startswith("audio/"):
+        raw_mime = "audio/webm"
+
+    mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
+    unit_title = f"{mod['title']} · unit {unit['index']}: {unit['title']}"
+    unit_content = _collect_unit_source_text(unit, limit=16000, preserve_paragraphs=True)
+    if not unit_content.strip():
+        unit_content = gather_item_context(ctx.curriculum, "module", mod, max_chars=12000)
+
+    prog_now = load_progress(ctx.progress_path)
+    unit_sessions = [s for s in ((prog_now.get("voice_asks") or {}).get(unit_id) or []) if isinstance(s, dict)]
+    existing_session = next((s for s in unit_sessions if s.get("id") == session_id), None) if session_id else None
+    prior_turns = list(existing_session.get("turns") or []) if existing_session else []
+
+    sys_p, user_p = build_voice_ask_prompts(unit_title, unit_content, prior_turns, ctx.manifest)
+    model = load_config()["model"]
+    parts: list[dict[str, Any]] = []
+    if audio_b64:
+        parts.append({"inline_data": {"mime_type": raw_mime, "data": audio_b64}})
+    parts.append({"text": f"{user_p}\n\nLearner typed question: {question_text}" if question_text else user_p})
+
+    parsed = call_gemini_json(
+        error_prefix="failed to answer voice question",
+        api_key=api_key,
+        model=model,
+        system_instruction=sys_p,
+        contents=[{"role": "user", "parts": parts}],
+        temperature=0.4,
+        action="voice_ask",
+        subject=ctx.slug,
+        item_id=mod["id"],
+        item_title=unit_title[:120],
+    )
+    heard_q = question_text or _s(parsed, "heard_question") or "spoken question"
+    answer = _s(parsed, "answer")
+    followups = clean_str_list(parsed.get("followups"))[:4]
+    ts_now = utc_now()
+    turn = {"ts": ts_now, "model": model, "question": heard_q, "answer": answer, "followups": followups}
+
+    def persist(p: dict[str, Any]) -> dict[str, Any]:
+        va = dict(p.get("voice_asks") or {})
+        sessions = [s for s in (va.get(unit_id) or []) if isinstance(s, dict)]
+        target = next((s for s in sessions if s.get("id") == session_id), None) if session_id else None
+        if target:
+            updated = {**target, "updated_at": ts_now, "turns": [*(target.get("turns") or []), turn][-20:]}
+            sessions = [updated, *[s for s in sessions if s.get("id") != session_id]]
+        else:
+            new_id = f"va-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
+            updated = {
+                "id": new_id,
+                "unit_id": unit_id,
+                "module_id": mod["id"],
+                "unit_title": unit["title"],
+                "created_at": ts_now,
+                "updated_at": ts_now,
+                "turns": [turn],
+            }
+            sessions = [updated, *sessions]
+        va[unit_id] = sessions[:25]
+        p["voice_asks"] = va
+        return updated
+
+    prog, saved_session = update_progress(ctx.progress_path, persist)
+    return {"session": saved_session, "turn": turn, "progress": prog}
+
+
+_ALLOWED_TTS_MODELS = ("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
+_ALLOWED_TTS_VOICES = ("Kore", "Puck", "Charon", "Aoede", "Fenrir", "Leda")
+
+
+def handle_tts(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    text = _s(body, "text")[:2400]
+    if not text:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "text is required for speech")
+    req_model = _s(body, "model", _ALLOWED_TTS_MODELS[0])
+    model = req_model if req_model in _ALLOWED_TTS_MODELS else _ALLOWED_TTS_MODELS[0]
+    req_voice = _s(body, "voice", "Kore")
+    voice = req_voice if req_voice in _ALLOWED_TTS_VOICES else "Kore"
+    try:
+        audio = call_gemini_tts(
+            api_key=api_key,
+            model=model,
+            text=text,
+            voice_name=voice,
+            action="tts",
+            subject=ctx.slug,
+            item_title=text[:80],
+        )
+    except RuntimeError as exc:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, str(exc)) from exc
+    return {**audio, "model": model, "voice": voice}
