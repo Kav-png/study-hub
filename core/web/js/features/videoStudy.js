@@ -15,6 +15,7 @@ const STUDY_MODES = [
 
 const STUDY_NOTE_MODES = [
   ...STUDY_MODES,
+  ["bullet_notes", "list", "bullet notes", "all paragraphs as concise bullets"],
   ["exam_notes", "clipboard-list", "exam notes", "low-fluff points & what it is"],
 ];
 
@@ -63,6 +64,34 @@ function renderNoteBodyHtml(mode, note, vidId = "") {
           })
           .join("")}
       </ul>`;
+  }
+  if (mode === "bullet_notes") {
+    return `
+      <div class="bn-sections">
+        ${(note.sections || [])
+          .map(
+            (sec) => `
+            <div class="bn-section">
+              <div class="bn-heading">${formatStudyText(sec.heading || "")}</div>
+              <ul class="bn-list">
+                ${(sec.bullets || [])
+                  .map(
+                    (b) => `
+                    <li>
+                      <span>${formatStudyText(b.point || "")}</span>
+                      ${
+                        b.subpoints?.length
+                          ? `<ul class="bn-sublist">${b.subpoints.map((sp) => `<li>${formatStudyText(sp)}</li>`).join("")}</ul>`
+                          : ""
+                      }
+                    </li>`
+                  )
+                  .join("")}
+              </ul>
+            </div>`
+          )
+          .join("")}
+      </div>`;
   }
   if (mode === "exam_notes") {
     return `
@@ -357,7 +386,7 @@ export function renderStudyToolsMenuHtml({ scope = "unit", targetId, moduleId = 
   return `
     <div class="ai-menu-wrap" data-ai-menu="${escapeHtml(noteKey)}">
       <button type="button" class="btn btn-sm ${scope === "unit" ? "btn-ghost" : ""} ai-menu-trigger ${anyOpen ? "btn-primary" : ""}"
-        aria-haspopup="menu" aria-expanded="false" title="textbook notes, summarise, key points, formulas &amp; notebooklm">
+        aria-haspopup="menu" aria-expanded="false" title="textbook notes, summarise, key points, bullet notes, formulas &amp; notebooklm">
         ${lucide("layers", 12)} <span>more</span> ${lucide("chevron-down", 11)}
       </button>
       <div class="ai-menu-popover hidden" role="menu">

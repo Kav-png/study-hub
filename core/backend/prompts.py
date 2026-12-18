@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from http import HTTPStatus
 from typing import Any
@@ -21,6 +22,24 @@ def clean_str_list(values: Any) -> list[str]:
 
 def strip_html_tags(raw_html: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_html or "")).strip()
+
+
+def extract_structured_paragraphs(raw_html: str) -> str:
+    """Extract text from HTML while preserving paragraph, heading, and list-item boundaries."""
+    if not raw_html:
+        return ""
+    cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", raw_html, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"<br\s*/?>", "\n", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"</(?:p|h[1-6]|li|tr|blockquote|pre|div|section|article|dt|dd)>",
+        "\n",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"</?(?:code|strong|b|em|i|u|span|a|sub|sup|mark|small)\b[^>]*>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = html.unescape(re.sub(r"<[^>]+>", " ", cleaned))
+    lines = [re.sub(r"[ \t\r\f\v]+", " ", ln).strip() for ln in cleaned.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
 
 
 def _stem_tokens(text: str) -> set[str]:
@@ -643,6 +662,17 @@ def build_study_note_prompts(mode: str, scope: str, title: str, content_text: st
             '"what_it_is": "<1-2 crisp sentences defining exactly what it is, how it works, and when it is used>", '
             '"points": ["<exhaustive, specific testable fact, syntax/command, parameter, permission, limit, or comparison>"], '
             '"exam_trap": "<common exam misconception, gotcha, or subtle distinction to watch out for, or empty string>"}]}'
+        )
+    elif mode == "bullet_notes":
+        sys_p = base + (
+            "Read EVERY paragraph in the source content from start to finish and convert ALL of the information into concise, self-contained bullet points.\n"
+            "Your goal is COMPLETE coverage in scannable bullet form: do NOT skip paragraphs, drop details, or over-summarize.\n"
+            "Group bullets under clear section headings that follow the flow of the source material.\n"
+            "Keep every bullet crisp and zero-fluff (1 concise line each), using `subpoints` only when a point has sub-items, options, steps, or examples.\n"
+            'Return VALID JSON matching this exact schema:\n'
+            '{"sections": [{"heading": "<section or topic heading>", '
+            '"bullets": [{"point": "<concise bullet capturing the core fact, rule, concept, or definition>", '
+            '"subpoints": ["<optional short sub-bullet detail or example>"]}]}]}'
         )
     else:  # formulas
         sys_p = base + (

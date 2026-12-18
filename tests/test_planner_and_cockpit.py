@@ -442,6 +442,66 @@ class PlannerAndCockpitTests(unittest.TestCase):
                 )
             self.assertEqual(err_ctx.exception.status, 400)
 
+    def test_bullet_notes_paragraph_extraction_and_handler(self) -> None:
+        raw_html = (
+            "<h2>Core Concept</h2>"
+            "<p>First paragraph &amp; rule.</p>"
+            "<p>Second paragraph with <code>SELECT *</code>.</p>"
+            "<ul><li>Bullet A</li><li>Bullet B</li></ul>"
+            "<script>alert(1)</script>"
+        )
+        extracted = prompts.extract_structured_paragraphs(raw_html)
+        self.assertEqual(
+            extracted,
+            "Core Concept\nFirst paragraph & rule.\nSecond paragraph with SELECT *.\nBullet A\nBullet B",
+        )
+
+        unit_sample = {
+            "id": "u-test",
+            "index": 1,
+            "title": "Sample Unit",
+            "html": "<p>Intro paragraph one.</p><p>Intro paragraph two.</p>",
+            "sections": [{"title": "Details", "html": "<p>Section detail.</p>"}],
+        }
+        collected = ai_flows._collect_unit_source_text(unit_sample, limit=5000, preserve_paragraphs=True)
+        self.assertIn("Intro paragraph one.\nIntro paragraph two.", collected)
+        self.assertIn("## Details\n\nSection detail.", collected)
+
+        sys_p, _ = prompts.build_study_note_prompts("bullet_notes", "unit", "Sample Unit", collected)
+        self.assertIn("EVERY paragraph", sys_p)
+        self.assertIn('"bullets"', sys_p)
+
+        ctx = self._registry.get("frm-part1")
+        mod = ctx.curriculum["modules"][0]
+        unit = mod["units"][0]
+        fake_payload = {
+            "sections": [
+                {
+                    "heading": "Overview",
+                    "bullets": [
+                        {"point": "Concise point 1", "subpoints": ["Sub-detail A"]},
+                        "Plain string bullet 2",
+                        {"point": "", "subpoints": []},
+                    ],
+                }
+            ]
+        }
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "_ask_json", return_value=(fake_payload, "gemini-3.8-flash")):
+            res = ai_flows.handle_study_note(
+                ctx,
+                {"scope": "unit", "target_id": unit["id"], "module_id": mod["id"], "mode": "bullet_notes"},
+            )
+        note = res["note"]
+        self.assertEqual(note["mode"], "bullet_notes")
+        self.assertEqual(len(note["sections"]), 1)
+        self.assertEqual(note["sections"][0]["heading"], "Overview")
+        self.assertEqual(len(note["sections"][0]["bullets"]), 2)
+        self.assertEqual(note["sections"][0]["bullets"][0]["subpoints"], ["Sub-detail A"])
+        self.assertEqual(note["sections"][0]["bullets"][1]["point"], "Plain string bullet 2")
+        saved = progress.load_progress(ctx.progress_path)["study_notes"][f"unit:{unit['id']}"]["bullet_notes"]
+        self.assertEqual(saved["sections"][0]["heading"], "Overview")
+
 
 if __name__ == "__main__":
     unittest.main()

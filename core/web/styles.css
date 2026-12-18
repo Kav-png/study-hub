@@ -968,6 +968,14 @@ h3:hover .fc-add-inline-btn, .fc-add-inline-btn:hover { opacity: 1; color: var(-
 .exam-note-trap { font-size: 12px; color: #ffd60a; background: rgba(255, 214, 10, 0.07); border: 1px solid rgba(255, 214, 10, 0.45); padding: 6px 9px; border-radius: 7px; line-height: 1.4; overflow-wrap: anywhere; }
 .exam-note-trap .exam-note-kicker { color: #ffd60a; }
 
+/* Bullet Notes (all paragraphs distilled into concise bullets) */
+.bn-sections { display: flex; flex-direction: column; gap: 12px; }
+.bn-section { display: flex; flex-direction: column; gap: 5px; }
+.bn-heading { font-size: 13px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
+.bn-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 12.8px; color: #e5e5ea; line-height: 1.5; }
+.bn-list li { overflow-wrap: anywhere; }
+.bn-sublist { margin: 4px 0 2px; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; font-size: 12.2px; color: var(--text-secondary); list-style-type: circle; }
+
 /* Interactive Module Mindmap (NotebookLM-style) */
 .mm-panel {
   border: 1px solid var(--border-strong); border-radius: 13px; background: rgba(24, 24, 28, 0.92);
@@ -1229,7 +1237,8 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
   .vid-note-head .inline-icon-row, .ql-head .inline-icon-row { display: none !important; }
   .unit-header { position: static !important; border-bottom: 1px solid #d1d5db !important; background: transparent !important; padding: 0 0 6px !important; }
   .unit-header-title, h1, h2, h3, .exam-note-topic, .ql-concept-term { color: #111111 !important; }
-  .md-body, .md-body p, .md-body li, .exam-note-def, .exam-note-points, .vid-note-text, .vid-kp-list { color: #1f2937 !important; }
+  .md-body, .md-body p, .md-body li, .exam-note-def, .exam-note-points, .vid-note-text, .vid-kp-list, .bn-list, .bn-sublist { color: #1f2937 !important; }
+  .bn-heading { color: #111827 !important; }
   .exam-notes-grid { grid-template-columns: 1fr 1fr !important; gap: 10px !important; }
   .exam-note-card, .ql-sheet, .vid-note-panel, .notion-callout, .code-block {
     background: #ffffff !important; border-color: #d1d5db !important; break-inside: avoid; page-break-inside: avoid;

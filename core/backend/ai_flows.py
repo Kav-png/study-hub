@@ -16,7 +16,7 @@ from core.backend.prompts import (
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
     build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts,
-    clean_str_list, gather_item_context, require_item, require_unit, strip_html_tags,
+    clean_str_list, extract_structured_paragraphs, gather_item_context, require_item, require_unit, strip_html_tags,
 )
 
 
@@ -804,16 +804,17 @@ def handle_video_note(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"note": entry, "progress": prog}
 
 
-def _collect_unit_source_text(unit: dict[str, Any], limit: int = 12000) -> str:
+def _collect_unit_source_text(unit: dict[str, Any], limit: int = 12000, preserve_paragraphs: bool = False) -> str:
     secs = unit.get("sections") or []
     parts: list[str] = []
-    if h := strip_html_tags(unit.get("html") or ""):
+    extract_fn = extract_structured_paragraphs if preserve_paragraphs else strip_html_tags
+    if h := extract_fn(unit.get("html") or ""):
         parts.append(h)
     for sec in secs:
         sec_title = str(sec.get("title") or "").strip()
         if sec_title:
             parts.append(f"## {sec_title}")
-        if sh := strip_html_tags(sec.get("html") or ""):
+        if sh := extract_fn(sec.get("html") or ""):
             parts.append(sh)
         for v in (sec.get("videos") or []):
             if vt := str(v.get("transcript_text") or "").strip():
@@ -828,25 +829,48 @@ def _collect_unit_source_text(unit: dict[str, Any], limit: int = 12000) -> str:
     return "\n\n".join(parts)[:limit]
 
 
+def _normalize_bullet_sections(raw_sections: Any) -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    for sec in (raw_sections or []):
+        if not isinstance(sec, dict):
+            continue
+        heading = _s(sec, "heading") or _s(sec, "topic") or "notes"
+        bullets: list[dict[str, Any]] = []
+        for raw_b in (sec.get("bullets") or sec.get("points") or [])[:80]:
+            if isinstance(raw_b, dict):
+                point = _s(raw_b, "point") or _s(raw_b, "text") or _s(raw_b, "title")
+                subpoints = clean_str_list(raw_b.get("subpoints"))[:12]
+            else:
+                point = str(raw_b or "").strip()
+                subpoints = []
+            if point:
+                bullets.append({"point": point, "subpoints": subpoints})
+        if bullets:
+            sections.append({"heading": heading, "bullets": bullets})
+    return sections
+
+
 def handle_study_note(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
     scope = "module" if _s(body, "scope", "unit").lower() == "module" else "unit"
-    mode = m if (m := _s(body, "mode", "summary").lower()) in ("summary", "key_points", "formulas", "exam_notes") else "summary"
+    mode = m if (m := _s(body, "mode", "summary").lower()) in ("summary", "key_points", "formulas", "exam_notes", "bullet_notes") else "summary"
     target_id = _s(body, "target_id")
     module_id = _s(body, "module_id") or (target_id if scope == "module" else "")
+    preserve_paragraphs = mode == "bullet_notes"
 
     if scope == "unit":
         mod, unit = require_unit(ctx.curriculum, module_id, target_id)
         title = f"{mod['title']} · unit {unit['index']}: {unit['title']}"
-        source_text = _collect_unit_source_text(unit, limit=22000 if mode == "exam_notes" else 13000)
+        unit_limit = 32000 if mode == "bullet_notes" else (22000 if mode == "exam_notes" else 13000)
+        source_text = _collect_unit_source_text(unit, limit=unit_limit, preserve_paragraphs=preserve_paragraphs)
         item_id = mod["id"]
     else:
         _, mod = require_item(ctx.curriculum, target_id or module_id)
         target_id = mod["id"]
         title = mod["title"]
-        max_chars = 24000 if mode == "exam_notes" else 16000
-        per_unit = 3600 if mode == "exam_notes" else 2600
-        chunks = [f"### Unit {u['index']}: {u['title']}\n{_collect_unit_source_text(u, limit=per_unit)}" for u in (mod.get("units") or [])]
+        max_chars = 36000 if mode == "bullet_notes" else (24000 if mode == "exam_notes" else 16000)
+        per_unit = 6000 if mode == "bullet_notes" else (3600 if mode == "exam_notes" else 2600)
+        chunks = [f"### Unit {u['index']}: {u['title']}\n{_collect_unit_source_text(u, limit=per_unit, preserve_paragraphs=preserve_paragraphs)}" for u in (mod.get("units") or [])]
         source_text = "\n\n".join(chunks)[:max_chars]
         if not source_text.strip():
             source_text = gather_item_context(ctx.curriculum, "module", mod, max_chars=max_chars)
@@ -881,6 +905,8 @@ def handle_study_note(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             }
             for sec in (parsed.get("sections") or []) if (t := _s(sec, "topic"))
         ]
+    elif mode == "bullet_notes":
+        entry["sections"] = _normalize_bullet_sections(parsed.get("sections"))
     else:
         entry["items"] = [
             {"name": n, "formula": _s(it, "formula"), "meaning": _s(it, "meaning"), "memory_hook": _s(it, "memory_hook")}
