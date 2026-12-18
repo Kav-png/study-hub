@@ -2,7 +2,7 @@
 
 import { lucide, hydrateIcons } from "../icons.js";
 import { state } from "../state.js";
-import { api, recordReread } from "../api.js";
+import { api, recordReread, exportPrintablePdf } from "../api.js";
 import { getConceptsForItem, getItemDecay, decayPillHtml, decayStatusBadgeHtml, scoreBreakdownBadgeHtml } from "../domain.js";
 import { escapeHtml, showToast, renderPageHeader, renderPropsTable, renderPageFooterNav } from "../components/ui.js";
 import { openLightbox } from "../components/modal.js";
@@ -19,6 +19,7 @@ import { mountModuleToc, syncTocReadState } from "../features/tocDock.js";
 import { renderTextbookSheetHtml, wireTextbookInContainer } from "../features/textbook.js";
 import { renderMindmapPanelHtml, wireMindmapInContainer } from "../features/mindmap.js";
 import { renderVideoStudyBarHtml, wireVideoStudyInContainer, renderStudyToolsMenuHtml, renderStudyNotePanelHostHtml, wireStudyNotesInContainer } from "../features/videoStudy.js";
+import { renderVoiceReflectDockHtml, wireVoiceReflectDock } from "../features/voiceReflect.js";
 import { wireNotebookLmTriggers } from "../features/notebooklm.js";
 import { renderProblemList } from "../components/problem.js";
 import { renderMath } from "../math.js";
@@ -397,9 +398,11 @@ export function renderModulePage(modId) {
         ? { href: `#module/${nextMod.id}`, label: `${String(nextMod.index).padStart(2, "0")}. ${nextMod.title}` }
         : { href: "#dashboard", label: "dashboard" },
     })}
+    ${renderVoiceReflectDockHtml(mod)}
   `;
 
   hydrateIcons(page);
+  wireVoiceReflectDock(page, mod);
   if (state.slug) {
     page.querySelectorAll('img[src^="/images/"]').forEach((img) => {
       img.setAttribute("src", `/${encodeURIComponent(state.slug)}${img.getAttribute("src")}`);
@@ -450,17 +453,25 @@ export function renderModulePage(modId) {
   page.querySelectorAll("[data-unit-pdf]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const unitSec = btn.closest("section.unit-section");
-      if (!unitSec) return window.print();
-      document.body.classList.add("print-only-unit");
-      unitSec.classList.add("is-print-unit");
-      const cleanup = () => {
-        document.body.classList.remove("print-only-unit");
-        unitSec.classList.remove("is-print-unit");
-        window.removeEventListener("afterprint", cleanup);
-      };
-      window.addEventListener("afterprint", cleanup);
-      window.print();
-      setTimeout(cleanup, 1500);
+      const unitTitle = unitSec?.getAttribute("data-unit-title") || mod.title;
+      exportPrintablePdf({
+        title: `${mod.title} — ${unitTitle}`,
+        htmlBody: unitSec ? unitSec.outerHTML : page.innerHTML,
+        filename: `${mod.id}-${unitSec?.id || "unit"}.pdf`,
+        onDesktopPrint: () => {
+          if (!unitSec) return window.print();
+          document.body.classList.add("print-only-unit");
+          unitSec.classList.add("is-print-unit");
+          const cleanup = () => {
+            document.body.classList.remove("print-only-unit");
+            unitSec.classList.remove("is-print-unit");
+            window.removeEventListener("afterprint", cleanup);
+          };
+          window.addEventListener("afterprint", cleanup);
+          window.print();
+          setTimeout(cleanup, 1500);
+        },
+      });
     });
   });
 
@@ -474,7 +485,12 @@ export function renderModulePage(modId) {
     openHighlightsModal(mod);
   });
   document.getElementById("exportPdfBtn")?.addEventListener("click", () => {
-    window.print();
+    exportPrintablePdf({
+      title: mod.title,
+      htmlBody: page.innerHTML,
+      filename: `${mod.id}.pdf`,
+      onDesktopPrint: () => window.print(),
+    });
   });
   page.querySelectorAll("[data-unit-hl-btn]").forEach((btn) => {
     btn.addEventListener("click", () => {

@@ -2,7 +2,7 @@
 
 import { lucide } from "../icons.js";
 import { state } from "../state.js";
-import { recordReread } from "../api.js";
+import { recordReread, exportPrintablePdf } from "../api.js";
 import { computeReadiness, findNextStudyTarget, getItemDecay, decayPillHtml } from "../domain.js";
 import {
   escapeHtml,
@@ -392,16 +392,25 @@ export function renderDashboard() {
       })
       .join("");
     root.innerHTML = modsHtml;
-    document.body.appendChild(root);
     renderMath(root);
-    document.body.classList.add("print-full-course");
-    const cleanup = () => {
-      document.body.classList.remove("print-full-course");
-      root.remove();
-      window.removeEventListener("afterprint", cleanup);
-    };
-    window.addEventListener("afterprint", cleanup);
-    window.print();
-    setTimeout(cleanup, 2000);
+    const fullHtml = root.innerHTML;
+    root.remove();
+    exportPrintablePdf({
+      title: `${sub.title || state.slug} — full course notes`,
+      htmlBody: fullHtml,
+      filename: `${state.slug || "course"}-full-notes.pdf`,
+      onDesktopPrint: () => {
+        document.body.appendChild(root);
+        document.body.classList.add("print-full-course");
+        const cleanup = () => {
+          document.body.classList.remove("print-full-course");
+          root.remove();
+          window.removeEventListener("afterprint", cleanup);
+        };
+        window.addEventListener("afterprint", cleanup);
+        window.print();
+        setTimeout(cleanup, 2000);
+      },
+    });
   });
 }

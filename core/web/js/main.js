@@ -176,6 +176,7 @@ async function bootstrap() {
     handleRouteChange,
     openSettings: openSettingsModal,
     openSearch: openSearchModal,
+    openQuickChat: () => openAskThreadModal({ freeChat: true, onUpdated: () => renderSidebar() }),
   });
   wireModalGlobals();
   wireShellControls();

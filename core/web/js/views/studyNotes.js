@@ -2,7 +2,7 @@
 
 import { lucide, hydrateIcons } from "../icons.js";
 import { state } from "../state.js";
-import { api } from "../api.js";
+import { api, exportPrintablePdf } from "../api.js";
 import {
   escapeHtml,
   showToast,
@@ -511,7 +511,14 @@ export function renderStudyNotesPage(pathId = null, anchor = null) {
     });
   });
 
-  document.getElementById("snExportPdfBtn")?.addEventListener("click", () => window.print());
+  document.getElementById("snExportPdfBtn")?.addEventListener("click", () => {
+    exportPrintablePdf({
+      title: activePath?.title || "study notes",
+      htmlBody: page.innerHTML,
+      filename: `${activePath?.id || "study-notes"}.pdf`,
+      onDesktopPrint: () => window.print(),
+    });
+  });
 
   // Flashcard controls
   document.getElementById("snFcModuleSelect")?.addEventListener("change", (e) => {

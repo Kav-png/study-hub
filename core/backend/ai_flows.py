@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any
@@ -16,7 +17,7 @@ from core.backend.prompts import (
     build_explain_prompts, build_flashcard_draft_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
-    build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts,
+    build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts, build_voice_reflection_prompts,
     clean_str_list, extract_structured_paragraphs, gather_item_context, require_item, require_unit, strip_html_tags,
 )
 
@@ -1234,3 +1235,87 @@ def handle_test(_body: dict[str, Any]) -> dict[str, Any]:
     except RuntimeError as exc:
         raise ApiError(HTTPStatus.BAD_GATEWAY, str(exc), extra={"ok": False}) from exc
     return {"ok": True, "model": model, "source": source, "reply": reply[:40]}
+
+
+def handle_voice_reflect(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    module_id, unit_id = _s(body, "module_id"), _s(body, "unit_id")
+    session_id = _s(body, "session_id")
+    audio_b64 = str(body.get("audio_base64") or "").strip()
+    raw_mime = _s(body, "mime_type", "audio/webm").split(";")[0].strip().lower()
+    if not audio_b64:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "record a voice explanation first.")
+    if len(audio_b64) > 14_000_000:
+        raise ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "voice recording is too long; keep each reflection under a few minutes.")
+    if not raw_mime.startswith("audio/"):
+        raw_mime = "audio/webm"
+
+    mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
+    unit_title = f"{mod['title']} · unit {unit['index']}: {unit['title']}"
+    unit_content = _collect_unit_source_text(unit, limit=16000, preserve_paragraphs=True)
+    if not unit_content.strip():
+        unit_content = gather_item_context(ctx.curriculum, "module", mod, max_chars=12000)
+
+    prog_now = load_progress(ctx.progress_path)
+    unit_sessions = [s for s in ((prog_now.get("voice_reflections") or {}).get(unit_id) or []) if isinstance(s, dict)]
+    existing_session = next((s for s in unit_sessions if s.get("id") == session_id), None) if session_id else None
+    prior_turns = list(existing_session.get("turns") or []) if existing_session else []
+
+    sys_p, user_p = build_voice_reflection_prompts(unit_title, unit_content, prior_turns, ctx.manifest)
+    model = load_config()["model"]
+    contents = [{"role": "user", "parts": [{"inline_data": {"mime_type": raw_mime, "data": audio_b64}}, {"text": user_p}]}]
+    parsed = call_gemini_json(
+        error_prefix="failed to evaluate voice reflection",
+        api_key=api_key,
+        model=model,
+        system_instruction=sys_p,
+        contents=contents,
+        temperature=0.35,
+        action="voice_reflect",
+        subject=ctx.slug,
+        item_id=mod["id"],
+        item_title=unit_title[:120],
+    )
+
+    lvl = _s(parsed, "understanding_level", "getting_there").lower()
+    if lvl not in ("starting", "getting_there", "solid"):
+        lvl = "getting_there"
+    feedback = {
+        "summary": _s(parsed, "summary"),
+        "covered_well": clean_str_list(parsed.get("covered_well"))[:8],
+        "missed_points": clean_str_list(parsed.get("missed_points"))[:8],
+        "next_prompt": _s(parsed, "next_prompt"),
+        "understanding_level": lvl,
+    }
+    ts_now = utc_now()
+    turn = {"ts": ts_now, "model": model, "feedback": feedback}
+
+    def persist(p: dict[str, Any]) -> dict[str, Any]:
+        vr = dict(p.get("voice_reflections") or {})
+        sessions = [s for s in (vr.get(unit_id) or []) if isinstance(s, dict)]
+        target = next((s for s in sessions if s.get("id") == session_id), None) if session_id else None
+        if target:
+            updated = {
+                **target,
+                "updated_at": ts_now,
+                "turns": [*(target.get("turns") or []), turn][-20:],
+            }
+            sessions = [updated, *[s for s in sessions if s.get("id") != session_id]]
+        else:
+            new_id = f"vr-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
+            updated = {
+                "id": new_id,
+                "unit_id": unit_id,
+                "module_id": mod["id"],
+                "unit_title": unit["title"],
+                "created_at": ts_now,
+                "updated_at": ts_now,
+                "turns": [turn],
+            }
+            sessions = [updated, *sessions]
+        vr[unit_id] = sessions[:25]
+        p["voice_reflections"] = vr
+        return updated
+
+    prog, saved_session = update_progress(ctx.progress_path, persist)
+    return {"session": saved_session, "turn": turn, "progress": prog}

@@ -30,6 +30,10 @@
           <span class="inline-icon-row"><span data-icon="search" data-size="13"></span><span>search</span></span>
           <kbd>cmd+k</kbd>
         </button>
+        <button id="openQuickChatBtn" class="sidebar-search-btn" type="button" title="start a fresh ai chat">
+          <span class="inline-icon-row"><span data-icon="sparkles" data-size="13"></span><span>quick chat</span></span>
+          <kbd>cmd+/</kbd>
+        </button>
         <div id="sidebarReadinessMini" class="sidebar-readiness-mini" title="weighted readiness">
           <div class="mini-label"><span>readiness</span><strong id="miniReadinessScore">—/100</strong></div>
           <div class="mini-bar"><div id="miniReadinessFill" class="mini-bar-fill" style="width:0%"></div></div>
@@ -69,6 +73,9 @@
         </div>
         <div class="topbar-right">
           <div id="sessionTimerWidget" class="session-timer-widget hidden"></div>
+          <button id="topbarQuickChatBtn" class="topbar-btn" type="button" title="start a fresh ai chat">
+            <span data-icon="sparkles" data-size="14"></span><span>ask ai</span>
+          </button>
           <button id="exportProgressBtn" class="topbar-btn" type="button" title="export progress json">
             <span data-icon="download" data-size="14"></span><span>export</span>
           </button>

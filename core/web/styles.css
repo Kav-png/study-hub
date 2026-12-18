@@ -1128,6 +1128,113 @@ h3:hover .fc-add-inline-btn, .fc-add-inline-btn:hover { opacity: 1; color: var(-
 .ask-composer-hint { font-size: 11px; color: var(--text-muted); }
 .ask-composer-actions { display: inline-flex; align-items: center; gap: 6px; }
 
+/* Floating Voice Reflection Mic & Feedback Drawer */
+@keyframes vrPulseRing {
+  0% { box-shadow: 0 0 0 0 rgba(255, 69, 58, 0.55), 0 6px 18px rgba(255, 69, 58, 0.35); }
+  70% { box-shadow: 0 0 0 11px rgba(255, 69, 58, 0), 0 6px 18px rgba(255, 69, 58, 0.35); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 69, 58, 0), 0 6px 18px rgba(255, 69, 58, 0.35); }
+}
+@keyframes vrPopIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.vr-dock {
+  position: fixed; right: 24px; bottom: 20px; z-index: 90;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+}
+.vr-controls { display: flex; align-items: center; gap: 8px; }
+.vr-mic-btn {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: rgba(28, 28, 32, 0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  color: var(--text-primary); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  transition: transform 150ms ease, background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+.vr-mic-btn:hover { transform: scale(1.06); border-color: rgba(10, 132, 255, 0.55); color: #64b5ff; }
+.vr-mic-btn.is-recording {
+  background: #ff453a; border-color: #ff6961; color: #ffffff;
+  animation: vrPulseRing 1.4s infinite;
+}
+.vr-mic-btn.is-recording:hover { color: #ffffff; border-color: #ff6961; }
+.vr-mic-btn.is-busy {
+  background: rgba(10, 132, 255, 0.25); border-color: var(--accent); color: #64b5ff; cursor: wait;
+}
+.vr-pill-btn {
+  height: 32px; padding: 0 11px; border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(28, 28, 32, 0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  color: var(--text-secondary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.vr-pill-btn:hover, .vr-pill-btn.is-open { border-color: var(--accent); color: var(--text-primary); }
+.vr-count-dot {
+  min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px;
+  background: rgba(10, 132, 255, 0.22); color: #64b5ff; font-size: 10.5px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.vr-popover {
+  width: min(390px, calc(100vw - 32px)); max-height: min(500px, 68vh);
+  background: rgba(24, 24, 28, 0.96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-strong); border-radius: 14px;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.6);
+  display: flex; flex-direction: column; overflow: hidden;
+  animation: vrPopIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.vr-pop-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-bottom: 1px solid var(--border);
+}
+.vr-pop-title-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.vr-pop-kicker { font-size: 10.5px; font-weight: 600; color: var(--text-muted); }
+.vr-unit-select {
+  background: transparent; border: none; color: var(--text-primary); font-size: 12.5px; font-weight: 600;
+  padding: 0; outline: none; max-width: 100%; text-overflow: ellipsis; cursor: pointer;
+}
+.vr-unit-select option { background: #1c1c1e; color: #f2f2f7; }
+.vr-pop-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.vr-close-btn { width: 24px; height: 24px; }
+.vr-sessions-bar {
+  display: flex; align-items: center; gap: 5px; overflow-x: auto;
+  padding: 7px 12px; border-bottom: 1px solid var(--border);
+}
+.vr-session-pill {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 500;
+  border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03); color: var(--text-secondary);
+  cursor: pointer;
+}
+.vr-session-pill.is-active { border-color: var(--accent); background: rgba(10, 132, 255, 0.14); color: var(--text-primary); }
+.vr-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+.vr-dot.vr-lvl-solid { background: var(--green); }
+.vr-dot.vr-lvl-starting { background: var(--text-muted); }
+.vr-pop-body { flex: 1; min-height: 0; overflow-y: auto; padding: 11px 12px; display: flex; flex-direction: column; gap: 10px; }
+.vr-empty-msg { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; padding: 6px 2px; }
+.vr-turn-card {
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 11px;
+  background: rgba(255, 255, 255, 0.025); display: flex; flex-direction: column; gap: 7px;
+}
+.vr-turn-card.is-latest { border-color: rgba(10, 132, 255, 0.35); background: rgba(255, 255, 255, 0.04); }
+.vr-turn-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vr-try-tag { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.vr-level-pill { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.vr-lvl-solid { background: rgba(48, 209, 88, 0.14); color: var(--green); }
+.vr-lvl-mid { background: rgba(255, 159, 10, 0.14); color: var(--amber); }
+.vr-lvl-starting { background: rgba(255, 255, 255, 0.08); color: var(--text-secondary); }
+.vr-summary { margin: 0; font-size: 12.5px; color: #e5e5ea; line-height: 1.45; }
+.vr-fb-group { display: flex; flex-direction: column; gap: 3px; }
+.vr-fb-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
+.vr-fb-label.is-good { color: var(--green); }
+.vr-fb-label.is-work { color: var(--amber); }
+.vr-fb-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+.vr-next-nudge {
+  font-size: 11.5px; color: #9ecbff; background: rgba(10, 132, 255, 0.09);
+  border: 1px solid rgba(10, 132, 255, 0.28); border-radius: 7px; padding: 6px 8px; line-height: 1.4;
+}
+
 /* API Trajectory Forecast & Past Ask Conversations */
 .traj-panel { margin: 22px 0 8px; padding: 16px 18px 14px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border); }
 .traj-panel .stats-strip { margin: 12px 0 10px; padding: 12px 0; }

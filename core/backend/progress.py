@@ -17,7 +17,7 @@ PROGRESS_DICT_KEYS = (
     "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
     "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "unit_checklists", "checklist_quizzes",
     "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
-    "source_materials",
+    "source_materials", "voice_reflections",
 )
 _RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
 
@@ -582,6 +582,27 @@ def handle_flashcard_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"removed": removed, "progress": prog}
 
 
+def handle_voice_reflect_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    unit_id, session_id = _s(body, "unit_id"), _s(body, "session_id")
+    if not unit_id or not session_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "unit_id and session_id are required")
+
+    def mutate(p: dict[str, Any]) -> bool:
+        vr = dict(p.get("voice_reflections") or {})
+        sessions = [s for s in (vr.get(unit_id) or []) if isinstance(s, dict)]
+        remaining = [s for s in sessions if s.get("id") != session_id]
+        removed = len(remaining) != len(sessions)
+        if remaining:
+            vr[unit_id] = remaining
+        else:
+            vr.pop(unit_id, None)
+        p["voice_reflections"] = vr
+        return removed
+
+    prog, removed = update_progress(ctx.progress_path, mutate)
+    return {"removed": removed, "progress": prog}
+
+
 def handle_link_add(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     src, tgt, label = _s(body, "source"), _s(body, "target"), _s(body, "label")[:60]
     if not src or not tgt or src == tgt:
@@ -1045,6 +1066,27 @@ def handle_error_log_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"removed": removed, "progress": prog}
 
 
+def handle_voice_reflect_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    unit_id, session_id = _s(body, "unit_id"), _s(body, "session_id")
+    if not unit_id or not session_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "unit_id and session_id are required")
+
+    def mutate(p: dict[str, Any]) -> bool:
+        vr = dict(p.get("voice_reflections") or {})
+        sessions = [s for s in (vr.get(unit_id) or []) if isinstance(s, dict)]
+        remaining = [s for s in sessions if s.get("id") != session_id]
+        removed = len(remaining) != len(sessions)
+        if remaining:
+            vr[unit_id] = remaining
+        else:
+            vr.pop(unit_id, None)
+        p["voice_reflections"] = vr
+        return removed
+
+    prog, removed = update_progress(ctx.progress_path, mutate)
+    return {"removed": removed, "progress": prog}
+
+
 _TEXT_SOURCE_EXTS = {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".html", ".htm", ".xml", ".yaml", ".yml"}
 _MAX_SOURCE_BYTES = 12 * 1024 * 1024
 _MAX_SOURCE_CHARS = 40000
@@ -1227,6 +1269,27 @@ def handle_source_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             bucket.pop(item_id, None)
         p["source_materials"] = bucket
         return gone
+
+    prog, removed = update_progress(ctx.progress_path, mutate)
+    return {"removed": removed, "progress": prog}
+
+
+def handle_voice_reflect_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    unit_id, session_id = _s(body, "unit_id"), _s(body, "session_id")
+    if not unit_id or not session_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "unit_id and session_id are required")
+
+    def mutate(p: dict[str, Any]) -> bool:
+        vr = dict(p.get("voice_reflections") or {})
+        sessions = [s for s in (vr.get(unit_id) or []) if isinstance(s, dict)]
+        remaining = [s for s in sessions if s.get("id") != session_id]
+        removed = len(remaining) != len(sessions)
+        if remaining:
+            vr[unit_id] = remaining
+        else:
+            vr.pop(unit_id, None)
+        p["voice_reflections"] = vr
+        return removed
 
     prog, removed = update_progress(ctx.progress_path, mutate)
     return {"removed": removed, "progress": prog}

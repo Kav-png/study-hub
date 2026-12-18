@@ -2,7 +2,7 @@
 
 import { lucide } from "../icons.js";
 import { state } from "../state.js";
-import { api, refreshUsage } from "../api.js";
+import { api, refreshUsage, exportPrintablePdf } from "../api.js";
 import { escapeHtml, showToast } from "../components/ui.js";
 import { renderMath } from "../math.js";
 import { renderSidebar } from "./shell.js";
@@ -491,17 +491,24 @@ export function wireStudyNotesInContainer(container) {
     scopeEl.querySelectorAll("[data-sn-pdf]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const panel = btn.closest(".vid-note-panel");
-        if (!panel) return window.print();
-        document.body.classList.add("print-only-panel");
-        panel.classList.add("is-print-target");
-        const cleanup = () => {
-          document.body.classList.remove("print-only-panel");
-          panel.classList.remove("is-print-target");
-          window.removeEventListener("afterprint", cleanup);
-        };
-        window.addEventListener("afterprint", cleanup);
-        window.print();
-        setTimeout(cleanup, 1500);
+        exportPrintablePdf({
+          title: "study notes",
+          htmlBody: panel ? panel.outerHTML : scopeEl.innerHTML,
+          filename: "study-notes.pdf",
+          onDesktopPrint: () => {
+            if (!panel) return window.print();
+            document.body.classList.add("print-only-panel");
+            panel.classList.add("is-print-target");
+            const cleanup = () => {
+              document.body.classList.remove("print-only-panel");
+              panel.classList.remove("is-print-target");
+              window.removeEventListener("afterprint", cleanup);
+            };
+            window.addEventListener("afterprint", cleanup);
+            window.print();
+            setTimeout(cleanup, 1500);
+          },
+        });
       });
     });
 

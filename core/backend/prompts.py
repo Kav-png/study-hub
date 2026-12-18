@@ -799,3 +799,41 @@ def build_ai_flashcard_prompts(selected_text: str, module_title: str, unit_title
         + "\nReturn the flashcard JSON now."
     )
     return sys_p, user_p
+
+
+def build_voice_reflection_prompts(
+    unit_title: str,
+    unit_content: str,
+    prior_turns: list[dict[str, Any]] | None = None,
+    subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    sys_p = (
+        f"You are a warm, encouraging {p['role']} listening to a learner reflect out loud on what they just read.\n"
+        "Your goal is genuine understanding — NOT perfection, textbook wording, or memorization.\n"
+        "Keep feedback simple, clear, and conversational:\n"
+        "1. Acknowledge what they explained well (even if phrased informally in their own words).\n"
+        "2. Gently point out key ideas or nuances from the unit they missed or should clarify next.\n"
+        "3. If prior attempts exist in this session, recognize progress on earlier gaps and focus on what remains.\n"
+        "4. Give 1 short, friendly nudge for what to try explaining next if they tap the mic again (or empty string if solid).\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"summary": "<1-2 warm sentences on how their explanation went>", '
+        '"covered_well": ["<concise point they explained well>"], '
+        '"missed_points": ["<concise key idea from the unit they missed or need to work on>"], '
+        '"next_prompt": "<1 short gentle prompt for their next attempt, or empty string if solid>", '
+        '"understanding_level": "starting | getting_there | solid"}'
+    )
+    prior_lines: list[str] = []
+    for idx, turn in enumerate((prior_turns or [])[-5:], 1):
+        fb = turn.get("feedback") or {}
+        cw = "; ".join(clean_str_list(fb.get("covered_well"))[:5])
+        mp = "; ".join(clean_str_list(fb.get("missed_points"))[:5])
+        prior_lines.append(f"Attempt {idx} — covered well: [{cw or 'none'}] | still missed: [{mp or 'none'}]")
+    prior_block = ("\nPREVIOUS ATTEMPTS IN THIS SESSION:\n" + "\n".join(prior_lines) + "\n") if prior_lines else ""
+    user_p = (
+        f"Unit: {unit_title}\n"
+        f"{prior_block}\n"
+        f"UNIT CONTENT:\n{unit_content[:16000]}\n\n"
+        "Listen to the learner's attached audio explanation and return the JSON feedback now."
+    )
+    return sys_p, user_p

@@ -11,6 +11,7 @@ export const appHooks = {
   handleRouteChange: () => {},
   openSettings: () => {},
   openSearch: () => {},
+  openQuickChat: () => {},
 };
 
 export function registerAppHooks(hooks) {
@@ -376,5 +377,12 @@ export function wireShellControls() {
   document.getElementById("exportProgressBtn").addEventListener("click", () => {
     downloadJson(`${state.slug || "study"}_progress.json`, state.progress);
     showToast("exported progress json");
+  });
+  document.getElementById("openQuickChatBtn")?.addEventListener("click", () => {
+    closeMobileSidebar();
+    appHooks.openQuickChat();
+  });
+  document.getElementById("topbarQuickChatBtn")?.addEventListener("click", () => {
+    appHooks.openQuickChat();
   });
 }

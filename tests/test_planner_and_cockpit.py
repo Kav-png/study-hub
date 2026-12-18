@@ -525,6 +525,56 @@ class PlannerAndCockpitTests(unittest.TestCase):
         self.assertEqual(res["conversation"]["followups"], followups)
         self.assertEqual(res["conversation"]["turns"][-1]["followups"], followups)
 
+    def test_voice_reflect_sessions_and_iterative_turns(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        mod = ctx.curriculum["modules"][0]
+        unit = mod["units"][0]
+        fb1 = {
+            "summary": "Good start on the core idea.",
+            "covered_well": ["Explained basic risk intuition"],
+            "missed_points": ["Mentioned confidence level"],
+            "next_prompt": "Try explaining what confidence level means here.",
+            "understanding_level": "getting_there",
+        }
+        fb2 = {
+            "summary": "Much clearer now!",
+            "covered_well": ["Explained basic risk intuition", "Covered 95% vs 99% confidence"],
+            "missed_points": [],
+            "next_prompt": "",
+            "understanding_level": "solid",
+        }
+        fake_audio = base64.b64encode(b"RIFF0000WAVEfmt ").decode("ascii")
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "call_gemini_json", side_effect=[fb1, fb2, fb1]):
+            r1 = ai_flows.handle_voice_reflect(
+                ctx,
+                {"module_id": mod["id"], "unit_id": unit["id"], "audio_base64": fake_audio, "mime_type": "audio/webm"},
+            )
+            sid = r1["session"]["id"]
+            self.assertEqual(len(r1["session"]["turns"]), 1)
+            self.assertEqual(r1["turn"]["feedback"]["understanding_level"], "getting_there")
+
+            # Continue same session
+            r2 = ai_flows.handle_voice_reflect(
+                ctx,
+                {"module_id": mod["id"], "unit_id": unit["id"], "session_id": sid, "audio_base64": fake_audio, "mime_type": "audio/webm"},
+            )
+            self.assertEqual(r2["session"]["id"], sid)
+            self.assertEqual(len(r2["session"]["turns"]), 2)
+            self.assertEqual(r2["turn"]["feedback"]["understanding_level"], "solid")
+
+            # Start a fresh session
+            r3 = ai_flows.handle_voice_reflect(
+                ctx,
+                {"module_id": mod["id"], "unit_id": unit["id"], "session_id": "", "audio_base64": fake_audio, "mime_type": "audio/webm"},
+            )
+            self.assertNotEqual(r3["session"]["id"], sid)
+            sessions = progress.load_progress(ctx.progress_path)["voice_reflections"][unit["id"]]
+            self.assertEqual(len(sessions), 2)
+
+            del_res = progress.handle_voice_reflect_delete(ctx, {"unit_id": unit["id"], "session_id": sid})
+            self.assertTrue(del_res["removed"])
+
 
 if __name__ == "__main__":
     unittest.main()
