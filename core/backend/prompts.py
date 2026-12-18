@@ -747,6 +747,13 @@ def build_reschedule_plan_prompts(
     return sys_p, user_p
 
 
+_FOLLOWUP_RULE = (
+    "\nAt the very end of your reply, on its own line, output 3 short, natural follow-up questions "
+    "the learner might ask next to explore the concept deeper, formatted exactly as:\n"
+    '[[FOLLOWUPS]] ["<question 1>", "<question 2>", "<question 3>"] [[/FOLLOWUPS]]'
+)
+
+
 def build_ask_selection_system_prompt(selected_text: str, module_title: str, unit_title: str, surrounding: str, subject: dict[str, Any] | None = None) -> str:
     p = _persona(subject)
     return (
@@ -754,7 +761,9 @@ def build_ask_selection_system_prompt(selected_text: str, module_title: str, uni
         "Rules:\n"
         "1. Answer the learner's specific question directly, concisely, and in plain language first, then add mathematical/technical depth if helpful.\n"
         "2. Use crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display (always double-check balanced braces) for any math.\n"
-        "3. Use short paragraphs, bullet points, and concrete examples.\n\n"
+        "3. Use short paragraphs, bullet points, and concrete examples.\n"
+        + _FOLLOWUP_RULE
+        + "\n\n"
         + (f"Topic / Module: {module_title}\n" if module_title else "")
         + (f"Unit: {unit_title}\n" if unit_title else "")
         + f'HIGHLIGHTED PASSAGE:\n"""{selected_text[:1800]}"""\n'
@@ -766,7 +775,8 @@ def build_free_chat_system_prompt() -> str:
     return (
         "You are a concise, clear, helpful AI assistant in a clean, context-free chat.\n"
         "Answer the user's question directly using short paragraphs, bullet points when helpful, "
-        "and crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display (always balanced braces) for any math."
+        "and crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display (always balanced braces) for any math.\n"
+        + _FOLLOWUP_RULE
     )
 
 

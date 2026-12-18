@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any
@@ -1104,6 +1105,25 @@ def handle_reschedule_plan(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"study_plan": plan, "progress": prog}
 
 
+_FOLLOWUPS_RE = re.compile(r"\[\[FOLLOWUPS\]\]\s*(\[[\s\S]*?\])\s*\[\[/FOLLOWUPS\]\]\s*$", re.IGNORECASE)
+
+
+def _extract_followups_from_reply(raw_reply: str) -> tuple[str, list[str]]:
+    text = str(raw_reply or "").strip()
+    m = _FOLLOWUPS_RE.search(text)
+    if not m:
+        return text, []
+    cleaned = text[:m.start()].strip()
+    try:
+        parsed = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return cleaned, []
+    if not isinstance(parsed, list):
+        return cleaned, []
+    followups = [q[:120] for item in parsed if (q := str(item or "").strip())][:4]
+    return cleaned, followups
+
+
 def handle_ask_selection(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
     question = _s(body, "question")[:2000]
@@ -1154,7 +1174,8 @@ def handle_ask_selection(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         raise ApiError(HTTPStatus.BAD_GATEWAY, str(exc)) from exc
 
     ts_now = utc_now()
-    turns.append({"role": "model", "text": reply, "ts": ts_now})
+    reply_clean, followups = _extract_followups_from_reply(reply)
+    turns.append({"role": "model", "text": reply_clean, "ts": ts_now, **({"followups": followups} if followups else {})})
     conv_record = {
         "id": conv_id,
         "free_chat": free_chat,
@@ -1169,10 +1190,11 @@ def handle_ask_selection(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         "model": model,
         "created_at": existing.get("created_at") if existing else ts_now,
         "updated_at": ts_now,
+        "followups": followups,
         "turns": turns[-30:],
     }
     upsert_conversation(conv_record)
-    return {"conversation": conv_record, "reply": reply}
+    return {"conversation": conv_record, "reply": reply_clean, "followups": followups}
 
 
 def handle_ai_flashcard(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:

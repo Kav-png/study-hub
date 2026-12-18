@@ -502,6 +502,29 @@ class PlannerAndCockpitTests(unittest.TestCase):
         saved = progress.load_progress(ctx.progress_path)["study_notes"][f"unit:{unit['id']}"]["bullet_notes"]
         self.assertEqual(saved["sections"][0]["heading"], "Overview")
 
+    def test_ask_selection_followups_extraction_and_handler(self) -> None:
+        raw = (
+            "VaR estimates the maximum expected loss at a given confidence level.\n\n"
+            '[[FOLLOWUPS]] ["How does ES differ from VaR?", "Give a 99% VaR example", "Why is VaR not subadditive?"] [[/FOLLOWUPS]]'
+        )
+        cleaned, followups = ai_flows._extract_followups_from_reply(raw)
+        self.assertEqual(cleaned, "VaR estimates the maximum expected loss at a given confidence level.")
+        self.assertEqual(len(followups), 3)
+        self.assertEqual(followups[0], "How does ES differ from VaR?")
+
+        ctx = self._registry.get("frm-part1")
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "call_gemini_api", return_value=raw), \
+             patch.object(ai_flows, "upsert_conversation"):
+            res = ai_flows.handle_ask_selection(
+                ctx,
+                {"free_chat": True, "question": "What is VaR?"},
+            )
+        self.assertEqual(res["reply"], "VaR estimates the maximum expected loss at a given confidence level.")
+        self.assertEqual(res["followups"], followups)
+        self.assertEqual(res["conversation"]["followups"], followups)
+        self.assertEqual(res["conversation"]["turns"][-1]["followups"], followups)
+
 
 if __name__ == "__main__":
     unittest.main()
