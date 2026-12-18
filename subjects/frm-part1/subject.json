@@ -37,6 +37,13 @@
       "note": "set 2nd FORMAT -> DEC=9 and Chn -> AOS so chained formulas never miscalculate"
     },
     {
+      "id": "frm-dl-frm-mock",
+      "title": "book 1 (frm) mini-mock — 40 timed questions",
+      "date": "2027-01-10",
+      "time": "10:00",
+      "note": "verify frm-1 to frm-11 capm/apt, governance, disasters & code of conduct before starting qa"
+    },
+    {
       "id": "frm-dl-psi-early",
       "title": "book preferred may psi exam slot early",
       "date": "2027-01-15",
@@ -46,30 +53,23 @@
     {
       "id": "frm-dl-qa-mock",
       "title": "book 2 (qa) mini-mock — 45 timed questions",
-      "date": "2027-01-10",
+      "date": "2027-01-31",
       "time": "10:00",
       "note": "verify qa-1 to qa-15 timing and error-log fixes before starting fmp"
     },
     {
       "id": "frm-dl-fmp-mock",
       "title": "book 3 (fmp) mini-mock — 50 timed questions",
-      "date": "2027-02-14",
+      "date": "2027-03-07",
       "time": "10:00",
       "note": "test futures, fx parity, options, bonds, mbs & swaps under time pressure"
     },
     {
       "id": "frm-dl-vrm-mock",
       "title": "book 4 (vrm) mini-mock — 50 timed questions",
-      "date": "2027-03-21",
+      "date": "2027-04-10",
       "time": "10:00",
       "note": "test var/es, ewma/garch, credit risk, dv01/kr01, binomial trees, bsm & greeks"
-    },
-    {
-      "id": "frm-dl-frm-mock",
-      "title": "book 1 (frm) mini-mock — 40 timed questions",
-      "date": "2027-04-04",
-      "time": "10:00",
-      "note": "check capm/apt calculations, financial disasters & garp code of conduct traps"
     },
     {
       "id": "frm-dl-mock-1",

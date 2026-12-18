@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-12-17T10:15:18Z",
+  "generated_at": "2026-12-18T14:18:25Z",
   "paths": [
     {
       "id": "lp-02",
@@ -231,9 +231,53 @@
       ],
       "modules": [
         {
-          "module_id": "frm-05-frm-5",
+          "module_id": "frm-01-frm-1",
           "index": 1,
-          "title": "CAPM Ratios, Disasters & Code of Conduct (FRM-1 to FRM-11)",
+          "title": "Building Blocks, Governance & Credit Risk Transfer (FRM-1 to FRM-4)",
+          "essential_concepts": [
+            {
+              "topic": "Risk Typology, EL/UL, VaR/ES & RAROC (FRM-1 to FRM-2)",
+              "layman": "Expected loss is priced into margins; economic capital absorbs unexpected loss; RAROC checks whether return beats cost of equity.",
+              "must_know": [
+                "Loan Expected Loss: $EL = EAD \\times LGD \\times PD$; $RAROC = \\frac{\\text{After-Tax Net Risk-Adjusted Expected Return}}{\\text{Economic Capital}} > \\text{Cost of Equity}$.",
+                "Operational risk (BCBS) includes legal, cyber, data privacy, AML, and rogue trading, and excludes business, strategic, and reputational risk.",
+                "Three Lines of Defense: (1) business line -> (2) independent risk management -> (3) internal audit.",
+                "Risk profile < Risk appetite (willing to accept) < Risk capacity (max before insolvency/regulatory breach)."
+              ],
+              "example": "Exchange derivatives standardize contracts (low counterparty risk, higher basis risk); OTC derivatives customize terms (low basis risk, higher bilateral counterparty risk unless cleared).",
+              "exam_trap": "Diversified equity investors diversify firm-specific risk themselves; firm-level hedging adds value via lower financial distress and planning stability."
+            },
+            {
+              "topic": "Governance, Post-Crisis Rules & Securitization (FRM-3 to FRM-4)",
+              "layman": "Separate CEO and Chairman, separate Risk and Audit committees, enforce Tier 1/2 limits, and keep 5% skin in the game on securitizations.",
+              "must_know": [
+                "SOX (2002/2003): CEO & CFO personally certify SEC reports; Dodd-Frank (2010): OLA, Living Wills, Volcker Rule, DFAST/CCAR (9-quarter horizon, 4.5% CET1).",
+                "Basel III adds 30-day LCR, 1-year NSFR, and 3% leverage ratio; no manager (including CEO) may exclude a limit breach from the daily exception report.",
+                "SEC Section 15G (Dodd-Frank 941): securitizers (including CLOs) must retain at least 5% credit risk unhedged."
+              ],
+              "example": "In OTD securitization, banks broke true risk transfer by holding ~50% of AA-rated ABS in levered off-balance-sheet ABCP conduits/SIVs.",
+              "exam_trap": "Basel standards are NOT legally binding; national regulators implement them."
+            }
+          ],
+          "flashcards": [
+            {
+              "id": "sn-frm-b1-1",
+              "front": "What is the difference between Risk Appetite and Risk Capacity?",
+              "back": "Risk appetite is the risk a firm is willing to accept; risk capacity is the maximum risk it can absorb before insolvency or regulatory breach.",
+              "tag": "frm-2"
+            },
+            {
+              "id": "sn-frm-b1-2",
+              "front": "What % of credit risk must securitizers retain unhedged under SEC Section 15G?",
+              "back": "At least 5% ('skin in the game').",
+              "tag": "frm-4"
+            }
+          ]
+        },
+        {
+          "module_id": "frm-05-frm-5",
+          "index": 2,
+          "title": "CAPM Ratios & Multifactor Models (FRM-5 to FRM-6)",
           "essential_concepts": [
             {
               "topic": "CAPM, Performance Ratios & APT (FRM-5 to FRM-6)",
@@ -241,23 +285,11 @@
               "must_know": [
                 "Sharpe $= \\frac{R_p - R_f}{\\sigma_p}$ (use for total portfolio); Treynor $= \\frac{R_p - R_f}{\\beta_p}$ (use for well-diversified sub-portfolios).",
                 "Jensen's alpha $\\alpha = R_p - [R_f + \\beta_p(R_m - R_f)]$; Information Ratio $= \\frac{R_p - R_b}{\\text{TE}}$; Sortino $= \\frac{R_p - MAR}{\\sigma_{\\text{downside}}}$.",
-                "Fama-French 3-factor model adds SMB (size) and HML (value) risk premiums to market excess return."
+                "APT (Ross 1976) requires only systematic factors, diversification, and no-arbitrage (no normality or mean-variance utility required).",
+                "Fama-French 3-factor model adds SMB (size) and HML (book-to-market value/distress); 5-factor adds RMW and CMA (making HML redundant)."
               ],
               "example": "If $R_p = 12\\%, R_f = 3\\%, \\beta_p = 1.2, \\sigma_p = 15\\%, R_m = 10\\%$: Sharpe $= 0.60$, Treynor $= 7.5\\%$, Jensen's $\\alpha = 12 - (3 + 1.2\\times 7) = +0.6\\%$.",
               "exam_trap": "CML applies ONLY to efficient portfolios (using $\\sigma$); SML applies to ALL individual assets and portfolios (using $\\beta$)."
-            },
-            {
-              "topic": "Financial Disasters & GARP Code of Conduct (FRM-9 to FRM-11)",
-              "layman": "Nearly every famous failure pairs leverage or unmonitored model/basis assumptions with a sudden funding liquidity crunch.",
-              "must_know": [
-                "Metallgesellschaft: stack-and-roll short-dated oil futures hedging long-dated supply contracts -> oil drop triggered huge daily margin calls (funding liquidity + basis mismatch).",
-                "LTCM: huge leverage on convergence trades assuming stable correlations -> 1998 Russian default spiked correlations to 1.",
-                "Barings: Nick Leeson controlled BOTH front-office trading and back-office settlement (lack of segregation of duties).",
-                "London Whale (JPM CIO): unauthorized VaR model change + concentrated illiquid CDS positions.",
-                "GARP Code of Conduct: act with integrity, avoid/disclose conflicts, protect confidentiality, follow generally accepted risk practices; violations risk suspension or revocation."
-              ],
-              "example": "When asked how to prevent Barings-style rogue trading, the textbook fix is strict segregation between front-office trade execution and back-office confirmation/reconciliation.",
-              "exam_trap": "In Metallgesellschaft, the hedge was economically sound over the long run—the fatal blow was **cash-flow timing mismatch** on variation margin."
             }
           ],
           "flashcards": [
@@ -268,10 +300,71 @@
               "tag": "frm-5"
             },
             {
+              "id": "sn-frm-b1-3",
+              "front": "Which errors matter 10x more in mean-variance optimization (Chopra & Ziemba)?",
+              "back": "Errors in estimating expected returns (means) are at least 10x more important than errors in variances/covariances.",
+              "tag": "frm-5"
+            }
+          ]
+        },
+        {
+          "module_id": "frm-07-frm-7",
+          "index": 3,
+          "title": "BCBS 239 Data Aggregation & ERM (FRM-7 to FRM-8)",
+          "essential_concepts": [
+            {
+              "topic": "BCBS 239 (14 Principles), Risk Culture & Scenario Analysis",
+              "layman": "Accurate automated data feeds enterprise-wide ERM, scenario stress testing, and strong risk culture.",
+              "must_know": [
+                "BCBS 239: P1-2 Governance & Architecture/IT; P3-6 Aggregation (Accuracy, Completeness, Timeliness, Adaptability); P7-11 Reporting; P12-14 Supervisory Review.",
+                "FSB 4 Risk Culture Indicators: Accountability, Effective communication & challenge, Incentives, Tone from the top.",
+                "Behavioral traps (Box 8.3): anchoring, framing, groupthink, herding, home bias, loss aversion, mental accounting, ostrich effect."
+              ],
+              "example": "Northern Rock (Box 8.1) is a classic cross-over risk: credit/business strategy weakness triggered a wholesale funding liquidity collapse.",
+              "exam_trap": "No bank met the original 2016 BCBS 239 full compliance deadline; reporting (P7-11) generally scored higher than aggregation (P3-6) and architecture (P2)."
+            }
+          ],
+          "flashcards": [
+            {
+              "id": "sn-frm-b1-4",
+              "front": "What are the 4 data model types in BCBS 239 data architecture?",
+              "back": "Semantic, conceptual, logical, and physical.",
+              "tag": "frm-7"
+            }
+          ]
+        },
+        {
+          "module_id": "frm-09-frm-9",
+          "index": 4,
+          "title": "Financial Disasters, GFC & GARP Code of Conduct (FRM-9 to FRM-11)",
+          "essential_concepts": [
+            {
+              "topic": "Financial Disasters, 2007-2009 GFC & GARP Code of Conduct",
+              "layman": "Nearly every famous failure pairs leverage or unmonitored model/basis assumptions with a sudden funding liquidity crunch.",
+              "must_know": [
+                "Metallgesellschaft: stack-and-roll short-dated oil futures hedging long-dated supply contracts -> oil drop + contango triggered USD 1.3B margin calls.",
+                "LTCM: ~25:1 leverage on convergence trades -> 1998 Russian default spiked correlations to 1 and froze liquidity.",
+                "Barings: Nick Leeson controlled BOTH front-office trading and back-office settlement (lack of segregation of duties).",
+                "London Whale (JPM CIO): USD 6.2B+ loss, mismarked bid-ask edges, >330 limit breaches, unvetted VaR model cutting VaR by 50%.",
+                "GFC (2007-2009): Basel II 20% RWA on AAA tranches vs. 50% whole mortgages; repo haircuts jumped ~0% -> >45%; Gorton liquidity-to-solvency fire-sale spiral.",
+                "GARP Code of Conduct: local law takes precedence when local law conflicts; apply the higher standard for overlapping cultural/professional standards."
+              ],
+              "example": "When asked how to prevent Barings-style rogue trading, the textbook fix is strict segregation between front-office trade execution and back-office confirmation/reconciliation.",
+              "exam_trap": "In Metallgesellschaft, the hedge was economically sound over the long run—the fatal blow was cash-flow timing mismatch on variation margin."
+            }
+          ],
+          "flashcards": [
+            {
               "id": "sn-frm-2",
               "front": "What single control failure enabled Nick Leeson to hide Barings' losses?",
               "back": "He ran both front-office trading and back-office settlement/accounting (no segregation of duties).",
               "tag": "frm-9"
+            },
+            {
+              "id": "sn-frm-b1-5",
+              "front": "When local law conflicts with the GARP Code of Conduct, which takes precedence?",
+              "back": "Local law takes precedence (whereas for overlapping cultural customs/standards, apply the higher standard).",
+              "tag": "frm-11"
             }
           ]
         }
