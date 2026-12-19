@@ -60,6 +60,7 @@ export const state = {
   unitQuizRevealed: {},
   unitQuizLastScore: {},
   unitQuizTimers: {},
+  unitChallenges: {},
   busyUnitGen: new Set(),
   unitChecklistOpen: new Set(),
   unitChecklistFilter: {},

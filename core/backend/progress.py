@@ -16,7 +16,7 @@ _PATH_LOCKS: dict[Path, threading.Lock] = {}
 PROGRESS_DICT_KEYS = (
     "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
     "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "unit_checklists", "checklist_quizzes",
-    "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
+    "unit_challenges", "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
     "source_materials", "voice_reflections", "voice_asks",
 )
 _RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
@@ -1293,3 +1293,76 @@ def handle_voice_reflect_delete(ctx: Any, body: dict[str, Any]) -> dict[str, Any
 
     prog, removed = update_progress(ctx.progress_path, mutate)
     return {"removed": removed, "progress": prog}
+
+
+UNIT_CHALLENGE_TIERS: dict[str, tuple[int, int | None, int]] = {
+    "challenging": (4, 300, 80),
+    "moderate": (3, 600, 85),
+    "timely": (2, 900, 90),
+    "untimed": (1, None, 75),
+}
+
+
+def compute_unit_challenge_stars(score: int | float, elapsed_sec: int | None, timed: bool) -> tuple[int, str]:
+    sc = max(0, min(100, int(round(float(score)))))
+    if timed and elapsed_sec is not None:
+        el = max(0, int(elapsed_sec))
+        for tier, (stars, limit_sec, min_score) in (
+            ("challenging", UNIT_CHALLENGE_TIERS["challenging"]),
+            ("moderate", UNIT_CHALLENGE_TIERS["moderate"]),
+            ("timely", UNIT_CHALLENGE_TIERS["timely"]),
+        ):
+            if limit_sec is not None and el <= limit_sec and sc >= min_score:
+                return stars, tier
+    if sc >= UNIT_CHALLENGE_TIERS["untimed"][2]:
+        return 1, "untimed"
+    return 0, "none"
+
+
+def handle_unit_challenge_save(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    unit_id = _s(body, "unit_id")
+    if not unit_id:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "unit_id is required")
+    tier = _s(body, "tier", "untimed").lower()
+    if tier not in UNIT_CHALLENGE_TIERS:
+        tier = "untimed"
+    raw_score = body.get("score")
+    if raw_score is None:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "score is required")
+    score = max(0, min(100, int(round(float(raw_score)))))
+    elapsed_sec = max(0, int(body.get("elapsed_sec") or 0))
+    timed = bool(body.get("timed", tier != "untimed"))
+    stars, earned_tier = compute_unit_challenge_stars(score, elapsed_sec if timed else None, timed)
+    ts = utc_now()
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        uc = dict(p.get("unit_challenges") or {})
+        prev = dict(uc.get(unit_id) or {})
+        prev_stars = int(prev.get("stars") or 0)
+        is_new_best = stars > prev_stars or (
+            stars == prev_stars and stars > 0 and (
+                score > int(prev.get("best_score") or 0)
+                or (score == int(prev.get("best_score") or 0) and elapsed_sec < int(prev.get("best_elapsed_sec") or 10**9))
+            )
+        )
+        entry = {
+            "unit_id": unit_id,
+            "stars": max(prev_stars, stars),
+            "best_tier": earned_tier if is_new_best else prev.get("best_tier", earned_tier),
+            "best_score": score if is_new_best else int(prev.get("best_score") or score),
+            "best_elapsed_sec": elapsed_sec if is_new_best else int(prev.get("best_elapsed_sec") or elapsed_sec),
+            "last_stars": stars,
+            "last_tier": tier,
+            "last_earned_tier": earned_tier,
+            "last_score": score,
+            "last_elapsed_sec": elapsed_sec,
+            "last_timed": timed,
+            "attempts": int(prev.get("attempts") or 0) + 1,
+            "updated_at": ts,
+        }
+        uc[unit_id] = entry
+        p["unit_challenges"] = uc
+        return {"entry": entry, "earned_stars": stars, "earned_tier": earned_tier, "is_new_best": stars > prev_stars}
+
+    prog, result = update_progress(ctx.progress_path, mutate)
+    return {**result, "progress": prog}

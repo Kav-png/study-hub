@@ -873,3 +873,28 @@ def build_voice_ask_prompts(
         "Listen to the learner's spoken question (or read their text question if provided) and return the JSON response now."
     )
     return sys_p, user_p
+
+
+def build_chunk_check_prompts(
+    unit_title: str,
+    chunk_text: str,
+    subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    sys_p = (
+        f"You are an {p['role']} creating a fast, confidence-building micro-check for a single short reading chunk.\n"
+        "Create EXACTLY two simple recall checks grounded strictly in the provided chunk text:\n"
+        "1. One simple multiple-choice question (4 concise choices, 1 clearly correct answer, zero trick wording).\n"
+        "2. One fill-in-the-blank question where `____` replaces a single key term or short phrase (1-4 words).\n"
+        "Keep both crisp, direct, and focused on core understanding of THIS chunk only.\n"
+        'Return VALID JSON matching this exact schema:\n'
+        '{"mcq": {"question": "...", "choices": ["...", "...", "...", "..."], "correct_index": 0, "explanation": "<1 short sentence>"}, '
+        '"fill_blank": {"prompt": "<sentence with ____ for missing key term>", "answer": "<1-4 words>", '
+        '"acceptable": ["<optional synonym/abbreviation>"], "hint": "<short 3-6 word hint>", "explanation": "<1 short sentence>"}}'
+    )
+    user_p = (
+        f"Unit: {unit_title}\n\n"
+        f"CHUNK TEXT:\n{chunk_text[:3500]}\n\n"
+        "Generate the 1 MCQ + 1 fill-in-the-blank JSON micro-check now."
+    )
+    return sys_p, user_p

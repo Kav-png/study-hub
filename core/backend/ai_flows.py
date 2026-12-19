@@ -13,7 +13,7 @@ from core.backend.config import ApiError, get_model_cost_info, load_config, requ
 from core.backend.gemini import call_gemini_api, call_gemini_json, call_gemini_tts, load_conversations, upsert_conversation
 from core.backend.progress import _record_assessment_in_place, _s, compute_bullet_retention, load_progress, parse_feedback_payload, update_progress
 from core.backend.prompts import (
-    _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts,
+    _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts, build_chunk_check_prompts,
     build_explain_prompts, build_flashcard_draft_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
@@ -1234,6 +1234,53 @@ def handle_ai_flashcard(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             "cost_tier": info["cost_tier"],
         }
     }
+
+
+def handle_chunk_check(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key()
+    chunk_text = _s(body, "chunk_text")[:3500]
+    if len(chunk_text) < 20:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "this chunk is too short to generate questions.")
+    mod_id = _s(body, "module_id")
+    unit_title = _s(body, "unit_title", "unit")
+    chunk_index = int(body.get("chunk_index") or 0)
+    cheap_model = resolve_cheapest_model(api_key)
+    sys_p, user_p = build_chunk_check_prompts(unit_title, chunk_text, ctx.manifest)
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p, action="chunk_check", subject=ctx.slug,
+        item_id=mod_id, item_title=f"{unit_title} · chunk {chunk_index + 1}"[:120],
+        temp=0.35, err="failed to generate chunk check questions", model_override=cheap_model,
+    )
+    raw_mcq = parsed.get("mcq") if isinstance(parsed.get("mcq"), dict) else {}
+    choices = clean_str_list(raw_mcq.get("choices"))[:4]
+    mcq = None
+    if _s(raw_mcq, "question") and len(choices) >= 3:
+        ci = int(raw_mcq.get("correct_index") or 0)
+        mcq = {
+            "question": _s(raw_mcq, "question"),
+            "choices": choices,
+            "correct_index": ci if 0 <= ci < len(choices) else 0,
+            "explanation": _s(raw_mcq, "explanation"),
+        }
+    raw_fb = parsed.get("fill_blank") if isinstance(parsed.get("fill_blank"), dict) else {}
+    fb = None
+    fb_ans = _s(raw_fb, "answer")
+    fb_prompt = _s(raw_fb, "prompt")
+    if fb_prompt and fb_ans:
+        acc = clean_str_list(raw_fb.get("acceptable"))
+        if fb_ans not in acc:
+            acc.insert(0, fb_ans)
+        fb = {
+            "prompt": fb_prompt,
+            "answer": fb_ans,
+            "acceptable": acc[:8],
+            "hint": _s(raw_fb, "hint"),
+            "explanation": _s(raw_fb, "explanation"),
+        }
+    if not mcq and not fb:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned an empty chunk check — try again.")
+    info = get_model_cost_info(model)
+    return {"mcq": mcq, "fill_blank": fb, "model": model, "cost_tier": info["cost_tier"]}
 
 
 def handle_test(_body: dict[str, Any]) -> dict[str, Any]:

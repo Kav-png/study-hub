@@ -18,6 +18,11 @@ import { formatInlineCode } from "../components/flashcard.js";
 import { renderMcqList } from "../components/mcq.js";
 import { renderMath } from "../math.js";
 import { renderSidebar } from "./shell.js";
+import {
+  getUnitChallengeState,
+  recordUnitChallengeAttempt,
+  resumeAndScrollToNotes,
+} from "./unitChallenge.js";
 
 function getUnitTimer(unitId) {
   if (!state.unitQuizTimers[unitId]) {
@@ -310,7 +315,12 @@ export function renderUnitQuizHtml(mod, unit) {
                           : "untimed mode: scored on pure accuracy."
                       }
                     </span>
-                    <div style="display:flex;gap:8px;">
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      ${
+                        lastScoring && getUnitChallengeState(uid)
+                          ? `<button type="button" class="btn btn-sm" data-uq-resume-notes="${uid}" title="scroll back to unit notes and resume reading timer">${lucide("play", 12)} resume timer &amp; review notes</button>`
+                          : ""
+                      }
                       <button type="button" class="btn btn-sm btn-ghost" data-uq-retake="${uid}">${lucide("rotate-ccw", 12)} retake</button>
                       <button type="button" class="btn btn-sm btn-success" data-uq-submit="${uid}">${lucide("trophy", 13)} check & score (/100)</button>
                     </div>
@@ -557,6 +567,10 @@ function wireSingleUnitQuiz(host, mod, unit, { onChecklistUpdated } = {}) {
     refresh();
   });
 
+  host.querySelector(`[data-uq-resume-notes="${uid}"]`)?.addEventListener("click", () => {
+    resumeAndScrollToNotes(uid);
+  });
+
   host.querySelector(`[data-uq-submit="${uid}"]`)?.addEventListener("click", async () => {
     const qs = state.progress.unit_quizzes?.[uid]?.active_questions || [];
     const sels = state.unitQuizSelections[uid] || {};
@@ -585,6 +599,8 @@ function wireSingleUnitQuiz(host, mod, unit, { onChecklistUpdated } = {}) {
       state.unitQuizRevealed[uid] = state.unitQuizRevealed[uid] || {};
       for (const q of answered) state.unitQuizRevealed[uid][q.id] = true;
       syncParent();
+      const submitBtn = host.querySelector(`[data-uq-submit="${uid}"]`);
+      await recordUnitChallengeAttempt(uid, res.scoring.score, { originEl: submitBtn });
       refresh();
       const st = getUnitChecklistStats(uid);
       const covMsg = st.total ? ` · covered ${st.coveredPct}%` : "";

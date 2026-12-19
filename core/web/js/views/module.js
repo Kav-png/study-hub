@@ -9,6 +9,8 @@ import { openLightbox } from "../components/modal.js";
 import { appHooks, navigate, renderSidebar } from "../features/shell.js";
 import { renderQuickLearnSheetHtml, wireQuickLearnInContainer } from "../features/quickLearn.js";
 import { renderUnitQuizHtml, wireAllUnitQuizzes } from "../features/unitQuiz.js";
+import { renderUnitChallengeBarHtml, wireUnitChallenges } from "../features/unitChallenge.js";
+import { renderChunkToggleBtnHtml, wireChunkReaders } from "../features/chunkReader.js";
 import { renderModuleChecklistHtml, wireModuleChecklist } from "../features/moduleChecklist.js";
 import { applyModuleTextHighlights, openHighlightsModal } from "../features/highlights.js";
 import { renderAssessmentStudioHtml, wireAssessmentStudio, wireNotesAutosave } from "../features/studio.js";
@@ -280,6 +282,7 @@ export function renderModulePage(modId) {
                 <button type="button" class="btn btn-sm btn-ghost" data-tts-unit="${u.id}" title="read this unit aloud with boxed progression (free browser speech)">
                   ${lucide("volume-2", 12)} <span>read aloud</span>
                 </button>
+                ${isContent ? renderChunkToggleBtnHtml(u.id) : ""}
                 ${
                   isContent
                     ? `<button type="button" class="btn btn-sm btn-ghost" data-ql-trigger="unit" data-ql-id="${u.id}" data-ql-mod="${mod.id}" title="generate or view quick learn summary for this unit">
@@ -294,6 +297,7 @@ export function renderModulePage(modId) {
                 ${u.url ? `<a href="${u.url}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">source ${lucide("external-link", 11)}</a>` : ""}
               </div>
             </div>
+            ${isContent ? renderUnitChallengeBarHtml(u) : ""}
             ${!u.is_quiz ? renderStudyNotePanelHostHtml({ scope: "unit", targetId: u.id, moduleId: mod.id }) : ""}
             ${isContent ? `<div data-ql-host="${u.id}" data-ql-scope="unit" data-ql-mod="${mod.id}">${renderQuickLearnSheetHtml("unit", u.id, mod.id)}</div>` : ""}
             ${isContent ? `<div data-tb-host="${u.id}">${renderTextbookSheetHtml(u.id, mod.id)}</div>` : ""}
@@ -549,6 +553,8 @@ export function renderModulePage(modId) {
     onDraftFlashcards: () => openFlashcardDraftDrawer({ style: "checklist_coverage" }),
   });
   wireAllUnitQuizzes(page, mod, { onChecklistUpdated: refreshChecklistHost });
+  wireUnitChallenges(page);
+  wireChunkReaders(page);
   wireMarkdownInteractions(page);
   wireNotesAutosave(mod.id);
   wireAssessmentStudio(mod.id, mod);
