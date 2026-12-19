@@ -116,17 +116,24 @@ export function getUnitChecklistStats(unitId) {
   return computeChecklistStats(pts);
 }
 
+const NON_CONTENT_UNIT_TITLES = new Set(["introduction", "summary"]);
+
+export function isEligibleContentUnit(u) {
+  if (!u || u.is_quiz || u.is_exercise) return false;
+  return !NON_CONTENT_UNIT_TITLES.has(String(u.title || "").trim().toLowerCase());
+}
+
 export function getModuleChecklistData(mod) {
   if (!mod) return { points: [], stats: computeChecklistStats([]), unitsBuilt: 0, eligibleUnits: 0 };
   const checklists = state.progress?.unit_checklists || {};
-  const eligible = (mod.units || []).filter((u) => !u.is_quiz && !u.is_exercise && (u.title || "").toLowerCase() !== "summary");
+  const eligible = (mod.units || []).filter(isEligibleContentUnit);
   let unitsBuilt = 0;
   const points = [];
-  for (const u of mod.units || []) {
+  for (const u of eligible) {
     const cl = checklists[u.id];
     const pts = cl?.points || [];
     if (pts.length) {
-      if (eligible.some((eu) => eu.id === u.id)) unitsBuilt += 1;
+      unitsBuilt += 1;
       for (const pt of pts) {
         points.push({
           ...pt,
@@ -159,7 +166,7 @@ export function getItemDecay(itemId) {
   const mod = state.curriculum?.modules?.find((m) => m.id === itemId);
   if (!mod || !Array.isArray(mod.units) || !mod.units.length) return endDec;
 
-  const eligibleUnits = mod.units.filter((u) => !u.is_quiz && !u.is_exercise && (u.title || "").toLowerCase() !== "summary");
+  const eligibleUnits = mod.units.filter(isEligibleContentUnit);
   const clData = getModuleChecklistData(mod);
   const clStats = clData.stats;
   const hasChecklistScore = typeof clStats.effective === "number";

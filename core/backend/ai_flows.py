@@ -413,8 +413,13 @@ def select_priority_points(
     return ordered[:count]
 
 
+_NON_CONTENT_UNIT_TITLES = frozenset({"introduction", "summary"})
+
+
 def _is_eligible_content_unit(u: dict[str, Any]) -> bool:
-    return not u.get("is_quiz") and not u.get("is_exercise") and str(u.get("title") or "").strip().lower() != "summary"
+    if u.get("is_quiz") or u.get("is_exercise"):
+        return False
+    return str(u.get("title") or "").strip().lower() not in _NON_CONTENT_UNIT_TITLES
 
 
 def _generate_and_save_unit_checklist(
@@ -469,6 +474,8 @@ def handle_unit_checklist(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
     module_id, unit_id, force = _s(body, "module_id"), _s(body, "unit_id"), bool(body.get("force", True))
     mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
+    if not _is_eligible_content_unit(unit):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "checklists are skipped for intro, summary, exercise, and assessment units.")
     entry, prog = _generate_and_save_unit_checklist(ctx, api_key, mod, unit, force=force)
     return {"checklist": entry, "progress": prog}
 
@@ -607,6 +614,8 @@ def handle_generate_checklist_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, 
     checklists = prog_now.get("unit_checklists") or {}
     pool: list[dict[str, Any]] = []
     for u in (mod.get("units") or []):
+        if not _is_eligible_content_unit(u):
+            continue
         cl = checklists.get(u["id"]) or {}
         for pt in (cl.get("points") or []):
             pool.append({**pt, "unit_id": u["id"], "unit_index": u.get("index"), "unit_title": u.get("title")})

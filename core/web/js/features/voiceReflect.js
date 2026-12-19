@@ -6,6 +6,7 @@ import { api, refreshUsage } from "../api.js";
 import { escapeHtml, renderSimpleMarkdown, showToast } from "../components/ui.js";
 import { renderMath } from "../math.js";
 import { renderSidebar } from "./shell.js";
+import { isEligibleContentUnit } from "../domain.js";
 
 const STORAGE_TTS_MODEL = "study_hub_vr_tts_model";
 const STORAGE_TTS_VOICE = "study_hub_vr_tts_voice";
@@ -49,7 +50,7 @@ const vrState = {
 
 function getContentUnits(mod) {
   const units = mod?.units || [];
-  const content = units.filter((u) => !u.is_quiz && !u.is_exercise && u.title?.toLowerCase() !== "summary");
+  const content = units.filter(isEligibleContentUnit);
   return content.length ? content : units;
 }
 

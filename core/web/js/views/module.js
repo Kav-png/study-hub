@@ -3,7 +3,7 @@
 import { lucide, hydrateIcons } from "../icons.js";
 import { state } from "../state.js";
 import { api, recordReread, exportPrintablePdf } from "../api.js";
-import { getConceptsForItem, getItemDecay, decayPillHtml, decayStatusBadgeHtml, scoreBreakdownBadgeHtml } from "../domain.js";
+import { getConceptsForItem, getItemDecay, isEligibleContentUnit, decayPillHtml, decayStatusBadgeHtml, scoreBreakdownBadgeHtml } from "../domain.js";
 import { escapeHtml, showToast, renderPageHeader, renderPropsTable, renderPageFooterNav } from "../components/ui.js";
 import { openLightbox } from "../components/modal.js";
 import { appHooks, navigate, renderSidebar } from "../features/shell.js";
@@ -259,7 +259,7 @@ export function renderModulePage(modId) {
     ${mod.units
       .map((u) => {
         const isRead = Boolean(readUnits[u.id]);
-        const isContent = !u.is_quiz && !u.is_exercise && u.title.toLowerCase() !== "summary";
+        const isContent = isEligibleContentUnit(u);
         const bodyHtml =
           u.is_quiz && mod.quiz_questions?.length
             ? `<p class="muted-text">all ${mod.quiz_questions.length} knowledge check questions are loaded as an interactive quiz in the <a href="#module/${mod.id}/assessment-studio">practice & mastery studio</a> below.</p>`
