@@ -74,7 +74,9 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "<li><strong>1.2 four-step process:</strong> Identify -> Analyze &amp; Measure -> Assess effects -> Manage.</li>"
                 "<li><strong>four risk-management choices:</strong> <strong>Avoid</strong> (exit unnatural risks), "
                 "<strong>Retain</strong> (self-insure, risk capital, captive insurance), <strong>Mitigate</strong> (controls, "
-                "collateral, hedging), <strong>Transfer</strong> (derivatives, structured products, insurance).</li>"
+                "collateral, hedging), <strong>Transfer</strong> (derivatives, structured products, insurance). "
+                "Risk transfer is a <em>zero-sum game</em> across the economy — it shifts risk rather than eliminating it, "
+                "and derivatives can amplify herding, volatility, and balance-sheet opacity when risk concentrates.</li>"
                 "<li><strong>box 1.2 identification tools:</strong> brainstorming, structured interviews/surveys, industry "
                 "checklists, internal/external loss databases, basic triage, what-if analysis, front-line observation, "
                 "and backward process tracing.</li>"
@@ -90,21 +92,26 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
             "title": "1.4-1.10 quantitative metrics, raroc & erm",
             "html": (
                 "<ul>"
-                "<li><strong>1.4 expected loss (EL):</strong> predictable average loss priced into product margins: "
+                "<li><strong>1.4 expected loss (EL):</strong> predictable average loss priced into product margins "
+                "(when confidently modeled, treated as a forecasted expense/variable cost rather than a risk): "
                 "$$\\text{EL} = \\text{EAD} \\times \\text{LGD} \\times \\text{PD}$$</li>"
                 "<li><strong>unexpected &amp; extreme loss:</strong> deviations above EL driven by concentration, small loan count, "
-                "and correlation; covered by <strong>economic (risk) capital</strong>. <strong>Wrong-way risk</strong> occurs "
+                "and <strong>correlation risk</strong> (e.g., default rates rising at the same time recovery rates fall in downturns); "
+                "covered by <strong>economic (risk) capital</strong>. <strong>Wrong-way risk</strong> occurs "
                 "when PD rises simultaneously as collateral value falls.</li>"
                 "<li><strong>VaR vs. Expected Shortfall (ES):</strong> VaR is the worst expected loss over a horizon under normal "
-                "conditions at a given confidence level (blind to tail severity). <strong>ES (CVaR)</strong> averages losses "
-                "exceeding the VaR cutoff.</li>"
+                "conditions at a given confidence level (works best for liquid, short-horizon, normal markets; blind to tail severity). "
+                "Historical VaR reads the left-tail cutoff directly from past returns (e.g., 5% cutoff on 1,000 months). "
+                "<strong>ES (CVaR)</strong> averages losses exceeding the VaR cutoff.</li>"
                 "<li><strong>1.5-1.6 factor breakdown &amp; structural change:</strong> Extreme Value Theory (EVT) models rare "
                 "outliers in stable systems, but <strong>structural change</strong> (e.g., 2000s subprime teaser mortgages) "
                 "breaks historical correlations.</li>"
                 "<li><strong>1.7 human agency &amp; three lines of defense:</strong> (1) business line (owns/manages risk); "
                 "(2) independent risk management (oversight); (3) internal audit (periodic independent assurance).</li>"
                 "<li><strong>1.8 risk aggregation (box 1.6):</strong> option Greeks cannot be summed across asset classes; "
-                "supplement VaR with ES, <strong>scenario stress testing</strong>, and <strong>reverse stress testing</strong> "
+                "supplement VaR with ES, <strong>stress testing</strong> (shock one parameter at a time), "
+                "<strong>scenario analysis</strong> (multi-factor best/worst-case shocks; observable historical vs. hypothetical "
+                "parameters that add model risk), and <strong>reverse stress testing</strong> "
                 "(identify catastrophic failure -> trace backwards to exposures).</li>"
                 "<li><strong>1.9 RAROC (box 1.7):</strong> $$\\text{RAROC} = \\frac{\\text{After-Tax Net Risk-Adjusted Expected Return}}{\\text{Economic Capital}}$$ "
                 "Value is added when $\\text{RAROC} > \\text{Cost of Equity (Hurdle Rate)}$. Used for business comparison, "
@@ -122,6 +129,25 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "<li>Three Lines of Defense order: (1) business line -> (2) independent risk management -> (3) internal audit.</li>"
                 "<li>Economic capital absorbs <strong>unexpected loss</strong>; <strong>expected loss</strong> is priced into margins/reserves.</li>"
                 "<li>Greeks cannot be aggregated across different currencies or asset classes.</li>"
+                "<li>Risk-reward spreads reflect not just risk, but also liquidity, taxes, and market risk tolerance "
+                "(harder to assess for thinly traded, non-public, or illiquid assets).</li>"
+                "<li>Stress testing shocks <em>one</em> variable; scenario analysis shocks <em>multiple</em> variables; "
+                "reverse stress testing starts from a crippling loss and traces backward to its drivers.</li>"
+                "</ul>"
+            ),
+        },
+        {
+            "title": "kaplan schweser highlights (module 1.2)",
+            "html": (
+                "<ul>"
+                "<li><strong>LGD &amp; recovery rate:</strong> $\\text{LGD\\%} = 1 - \\text{Recovery Rate}$ "
+                "(e.g., USD 400k recovered on USD 500k futures gain = 80% recovery, 20% LGD). 0% recovery = total default.</li>"
+                "<li><strong>credit risk review checklist:</strong> pricing vs. risk, geographic/sector diversification, "
+                "correlations, financial ratios, loan granularity vs. concentration risk, PDs, and PD correlations.</li>"
+                "<li><strong>derivatives netting trap:</strong> notional values can net to zero while high market volatility "
+                "remains; VaR varies by methodology, horizon, and confidence level and ignores tail severity past the cutoff.</li>"
+                "<li><strong>Herstatt risk (1974):</strong> FX settlement/counterparty risk named after the German closure of "
+                "Herstatt Bank that left counterparties unpaid across time zones.</li>"
                 "</ul>"
             ),
         },
@@ -183,6 +209,25 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "</ul>"
             ),
         },
+        {
+            "title": "kaplan schweser highlights & exam traps",
+            "html": (
+                "<ul>"
+                "<li><strong>exam trap — firm vs. industry risk appetite:</strong> separate a company's static internal "
+                "<em>risk appetite</em> from media-reported <em>industry-level risk appetite</em> (market sentiment).</li>"
+                "<li><strong>buffer layering:</strong> leave headroom below both capacity and appetite "
+                "(e.g., USD 200M capacity -> USD 170M appetite -> USD 150M operating cap).</li>"
+                "<li><strong>operational vs. financial hedging:</strong> operational protects income-statement flows "
+                "(inputs/sales via forwards/futures); financial protects balance-sheet assets/liabilities (FX debt, swaps, swaptions).</li>"
+                "<li><strong>static vs. dynamic hedging:</strong> static sets one matching hedge (low cost, low monitoring); "
+                "dynamic rebalances as risk moves (higher transaction costs, MTM/liquidity exposure).</li>"
+                "<li><strong>airline fuel example:</strong> exchange-traded crude futures introduce jet-fuel/crude <em>basis risk</em>; "
+                "OTC jet-fuel contracts add <em>counterparty risk</em>; vertical integration (buying a refinery) introduces refining risk.</li>"
+                "<li><strong>MGRM (1993):</strong> hedging 10-year fixed oil delivery contracts with short-dated rolling futures "
+                "triggered margin calls; parent liquidated hedges at a loss before prices reversed for a second loss wave.</li>"
+                "</ul>"
+            ),
+        },
     ],
     "FRM-3": [
         {
@@ -239,6 +284,27 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "</ul>"
             ),
         },
+        {
+            "title": "kaplan schweser highlights & exam traps",
+            "html": (
+                "<ul>"
+                "<li><strong>US vs. Europe governance:</strong> SOX (2002) is mandatory in the US; Europe adopted a voluntary "
+                "<em>comply-or-explain</em> model. Dodd-Frank's forward-looking European counterpart is the <strong>SREP</strong> "
+                "(Supervisory Review and Evaluation Process).</li>"
+                "<li><strong>board composition surprise (2007-2009):</strong> internal vs. external director mix showed "
+                "no clear difference in bank crisis outcomes — proactive risk education and oversight mattered more.</li>"
+                "<li><strong>CEO/Chair separation &amp; CRO authority:</strong> MF Global (2010) dual CEO/Chair ignored CRO "
+                "warnings on European sovereign debt -> USD 1.6B loss and bankruptcy.</li>"
+                "<li><strong>risk advisory director &amp; exception logging:</strong> independent industry expert advises "
+                "risk/audit committees; CRO may grant temporary breaches inside board tolerance bands only if logged in the "
+                "<em>daily risk limit exception report</em>.</li>"
+                "<li><strong>G20 pay reforms &amp; bonus bonds:</strong> variable pay capped at 100% of salary (200% with "
+                "shareholder approval); no multi-year bonus guarantees; UBS forfeits exec bonus bonds if capital falls below 7.5%.</li>"
+                "<li><strong>DFAST vs. CCAR:</strong> DFAST applies to banks &gt; USD 10B; CCAR applies to banks &gt; USD 50B "
+                "with dynamic 9-quarter capital-plan stress tests.</li>"
+                "</ul>"
+            ),
+        },
     ],
     "FRM-4": [
         {
@@ -271,6 +337,26 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "for regulatory capital arbitrage, creating massive maturity/liquidity mismatches and pipeline risk.</li>"
                 "<li><strong>four flaws to fix:</strong> misaligned incentives, asset/correlation opacity, poor pipeline/liquidity "
                 "stress testing, and blind overreliance on credit ratings.</li>"
+                "</ul>"
+            ),
+        },
+        {
+            "title": "kaplan schweser highlights & exam traps",
+            "html": (
+                "<ul>"
+                "<li><strong>exam trap — syndication:</strong> lead bank typically keeps ~20% and places ~80% "
+                "(<em>firm commitment</em> vs. <em>best-efforts</em>), which does <strong>not</strong> transfer targeted risks "
+                "on the retained 20% — pair with credit derivatives to shed specific undesired risks.</li>"
+                "<li><strong>CDS price discovery:</strong> CDS spreads isolate <em>pure credit risk</em> unblurred by "
+                "interest-rate risk; pre-2007 CDS notional swelled to USD 45T (Lehman had ~USD 400B of USD 600B debt covered by CDS).</li>"
+                "<li><strong>CDO vs. CLO vs. CDO-squared:</strong> CLOs backed by underwritten bank loans held up far better "
+                "than ABS-backed CDOs; CDO-squared repackaged unsold junior tranches for marketability, not risk reduction.</li>"
+                "<li><strong>wrong-way risk example:</strong> oil-barrel collateral losing value during an oil downturn "
+                "just as an energy borrower defaults.</li>"
+                "<li><strong>SIV vs. SPV:</strong> an SIV is a specialized off-balance-sheet SPV designed to profit from the "
+                "short- vs. long-term rate spread; OTD growth was partly fueled by lighter Basel capital charges off-balance-sheet.</li>"
+                "<li><strong>Section 15G (2014):</strong> US risk-retention rule requires securitizers to keep at least "
+                "<strong>5% unhedged economic exposure</strong> (skin in the game).</li>"
                 "</ul>"
             ),
         },
@@ -350,6 +436,28 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "</ul>"
             ),
         },
+        {
+            "title": "kaplan schweser highlights & formulas",
+            "html": (
+                "<ul>"
+                "<li><strong>CML vs. SML:</strong> CML uses <em>total risk</em> ($\\sigma_P$) and applies only to efficient portfolios; "
+                "SML uses <em>systematic risk</em> ($\\beta_i$) and prices all individual assets and portfolios.</li>"
+                "<li><strong>CML:</strong> $$E(R_P) = R_F + \\frac{E(R_M) - R_F}{\\sigma_M}\\sigma_P$$ "
+                "(left of M = lending at $R_F$; right of M = borrowing/leverage).</li>"
+                "<li><strong>beta &amp; CAPM:</strong> $\\beta_i = \\frac{\\text{cov}(i,M)}{\\sigma_M^2} = \\rho_{i,M}\\frac{\\sigma_i}{\\sigma_M}$; "
+                "$$E(R_i) = R_F + [E(R_M) - R_F]\\beta_i$$ ($\\beta > 1$ cyclical; $\\beta < 1$ defensive; above SML = undervalued/buy).</li>"
+                "<li><strong>Sharpe (SPI) &amp; Treynor (TPI):</strong> "
+                "$\\text{SPI} = \\frac{E(R_P)-R_F}{\\sigma_P}$ (valid for all portfolios; market SPI = CML slope); "
+                "$\\text{TPI} = \\frac{E(R_P)-R_F}{\\beta_P}$ (well-diversified portfolios; market TPI = MRP = SML slope).</li>"
+                "<li><strong>Jensen's alpha (JPI):</strong> $\\alpha_P = E(R_P) - \\{R_F + [E(R_M)-R_F]\\beta_P\\}$. "
+                "TPI and JPI always agree on market outperformance, though rankings across portfolios can differ.</li>"
+                "<li><strong>tracking error, IR &amp; Sortino:</strong> "
+                "$\\text{TE} = \\sigma(R_P - R_B)$ (exam trap: TE is the <em>standard deviation</em> of active return, not active return itself); "
+                "$\\text{IR} = \\frac{E(R_P - R_B)}{\\text{TE}}$; "
+                "$\\text{Sortino} = \\frac{R_P - R_{\\text{MIN}}}{\\text{downside deviation}}$.</li>"
+                "</ul>"
+            ),
+        },
     ],
     "FRM-6": [
         {
@@ -397,6 +505,28 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "</ul>"
             ),
         },
+        {
+            "title": "kaplan schweser highlights & formulas",
+            "html": (
+                "<ul>"
+                "<li><strong>APT expected return:</strong> "
+                "$$E(R_i) = R_F + \\beta_1 RP_1 + \\beta_2 RP_2 + \\dots + \\beta_k RP_k$$ "
+                "(flexibility in choosing factors is both a strength and a model-risk weakness; re-estimate periodically).</li>"
+                "<li><strong>Chen-Roll-Ross (1986) 4 macro factors:</strong> yield curve spread, expected vs. unexpected inflation, "
+                "industrial production, and credit spread.</li>"
+                "<li><strong>APT arbitrage nuance:</strong> APT can be violated for a single security without ruining a "
+                "well-diversified portfolio, but must hold for <em>nearly all</em> securities to rule out portfolio arbitrage.</li>"
+                "<li><strong>Fama-French 3-factor model:</strong> "
+                "$$E(R_i) = R_F + \\beta_{i,M} RP_M + \\beta_{i,\\text{SMB}} F_{\\text{SMB}} + \\beta_{i,\\text{HML}} F_{\\text{HML}}$$ "
+                "(SMB = long small / short big; HML = long high B/M value / short low B/M — both are zero-investment hedge strategies). "
+                "Carhart (1997) adds <em>momentum</em>; Fama-French (2015) adds <em>RMW</em> and <em>CMA</em>.</li>"
+                "<li><strong>residual ($e_i$) vs. alpha ($\\alpha$):</strong> $e_i$ is the realized firm-specific shock; "
+                "$\\alpha$ is the regression intercept (expected return unexplained by model factors).</li>"
+                "<li><strong>3 hedging challenges:</strong> model risk (wrong factors/shifting betas), rebalancing trade-off "
+                "(trading costs vs. drift), and crisis non-stationarity.</li>"
+                "</ul>"
+            ),
+        },
     ],
     "FRM-7": [
         {
@@ -437,6 +567,24 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "</ul>"
             ),
         },
+        {
+            "title": "kaplan schweser highlights & exam traps",
+            "html": (
+                "<ul>"
+                "<li><strong>4 data models (schemas):</strong> <em>Conceptual</em> (most abstract — concepts/objectives), "
+                "<em>Semantic</em> (logical order, meanings, relationships), <em>Logical</em> (detailed structure without "
+                "implementation specifics), <em>Physical</em> (database tables, columns, primary/foreign keys).</li>"
+                "<li><strong>BCBS 239 trade-off trap:</strong> prioritizing <em>timeliness (P5)</em> can hurt completeness "
+                "or accuracy; rigid <em>accuracy controls (P3)</em> can reduce adaptability (P6).</li>"
+                "<li><strong>Pillar 1 vs. Pillar 2 risks:</strong> Pillar 1 (core capital-tied) = credit, market, operational; "
+                "Pillar 2 expands to business, reputation, concentration, and strategic risks.</li>"
+                "<li><strong>M&amp;A / new product rule (P1):</strong> governance explicitly evaluates RDARR impact and sets "
+                "integration timelines during acquisitions, new products, or divestitures.</li>"
+                "<li><strong>P10 stress frequency exception:</strong> reporting frequency rises in crises — except when "
+                "massive stochastic simulations slow processing to preserve accuracy/consistency.</li>"
+                "</ul>"
+            ),
+        },
     ],
     "FRM-8": [
         {
@@ -473,6 +621,27 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "<strong>framing</strong>, <strong>groupthink</strong>, <strong>herding</strong>, <strong>home bias</strong>, "
                 "<strong>loss aversion</strong>, <strong>mental accounting</strong>, and <strong>ostrich effect</strong> "
                 "(ignoring bad news).</li>"
+                "</ul>"
+            ),
+        },
+        {
+            "title": "kaplan schweser highlights & exam traps",
+            "html": (
+                "<ul>"
+                "<li><strong>5 ERM program dimensions:</strong> Targets, Structure, Identification &amp; Metrics, "
+                "ERM Strategies, and Culture (the &quot;heart and soul&quot; — avoid just rebranding a CRO without changing culture).</li>"
+                "<li><strong>FSB 4 risk culture indicators:</strong> (1) tone from the top, (2) effective communication &amp; "
+                "challenge (openness to dissent), (3) incentives, (4) accountability.</li>"
+                "<li><strong>5 culture obstacles:</strong> managing indicators like levers instead of real culture, "
+                "skipping board education, business-line subcultures, the <em>culture cycle</em> (vigilance fades after crises), "
+                "and the <em>curse of data</em>.</li>"
+                "<li><strong>scenario vs. sensitivity analysis:</strong> sensitivity shocks 1 variable; scenario analysis "
+                "shifts multiple variables with a coherent narrative (frequency-irrelevant, intuitive, yet qualitative and "
+                "backward-looking toward the last crisis).</li>"
+                "<li><strong>capital floors in CCAR/Basel stress tests:</strong> CET1 &gt;= 4.5%, Tier 1 risk-based &gt;= 6%, "
+                "Total risk-based &gt;= 8%, Tier 1 leverage &gt;= 4% (across Baseline, Adverse, and Severely Adverse 9-quarter paths).</li>"
+                "<li><strong>CoCos:</strong> convert to equity on capital/stock-price triggers — transfer risk without "
+                "specifying the risk type upfront.</li>"
                 "</ul>"
             ),
         },
@@ -523,6 +692,37 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "</ul>"
             ),
         },
+        {
+            "title": "kaplan schweser quick-reference table of cases",
+            "html": (
+                "<ul>"
+                "<li><strong>US S&amp;L (1980s, interest rate risk):</strong> 1,043 of 3,234 failed (~USD 160B rescue); "
+                "short deposits funding fixed 10-yr mortgages under inverted yield curve.</li>"
+                "<li><strong>Continental Illinois (1984, funding liquidity):</strong> ~USD 1B Penn Square energy loans + "
+                "short wholesale funding; ~20% deposits pulled in 10 days (&quot;too big to fail&quot;).</li>"
+                "<li><strong>Northern Rock (2007, funding liquidity):</strong> 20%/yr OTD growth funded in short wholesale markets; "
+                "BoE leak triggered retail run -> public ownership.</li>"
+                "<li><strong>Lehman (2008, funding liquidity):</strong> 31:1 leverage in overnight repos backing illiquid MBS; "
+                "filed Sept 15, 2008.</li>"
+                "<li><strong>MGRM (1993, hedging/liquidity):</strong> 5-10 yr oil forwards hedged via 1-month stack-and-roll futures; "
+                "contango + USD 1.3B margin call broke liquidity (same root failure as LTCM!).</li>"
+                "<li><strong>Niederhoffer (1997, model risk):</strong> wrote deep-OTM S&amp;P puts assuming normality; 7% Asian-crisis "
+                "drop -> USD 50M margin call wiped equity.</li>"
+                "<li><strong>LTCM (1998, model -> liquidity):</strong> USD 4.8B equity, USD 125B assets (25:1), &gt;USD 1T notional; "
+                "USD 320M 10-day VaR vs &gt;USD 1B loss -> USD 3.5B rescue.</li>"
+                "<li><strong>London Whale / JPMorgan CIO (2012, model/limits):</strong> 330 VaR breaches ignored, altered VaR model &amp; "
+                "cherry-picked marks -> USD 6.2B loss.</li>"
+                "<li><strong>Barings / Leeson (1995, rogue trading):</strong> controlled front &amp; back office; hid GBP 200M loss "
+                "while reporting profit -> sold to ING for GBP 1.</li>"
+                "<li><strong>Bankers Trust/P&amp;G (1994) &amp; Orange County (1994):</strong> +250 bps Fed hikes broke 20:1 leveraged "
+                "swaps (P&amp;G USD 78M judgment) and USD 12.9B repo-funded inverse floaters (Orange County bankruptcy).</li>"
+                "<li><strong>Sachsen LB, VW &amp; Enron:</strong> off-balance-sheet subprime SPV (Sachsen LB); &gt;10M emissions-cheating "
+                "cars (VW, ~1/3 share drop); dual Chair/CEO + SPVs + Arthur Andersen (Enron, SOX 2002).</li>"
+                "<li><strong>Bangladesh Bank / SWIFT (2016, cyber):</strong> USD 1B attempted, USD 81M stolen (stopped by typo "
+                "&quot;fandations&quot;).</li>"
+                "</ul>"
+            ),
+        },
     ],
     "FRM-10": [
         {
@@ -560,6 +760,22 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "<strong>PDCF</strong>, discount window expansion, and Treasury deployed <strong>TARP</strong> (Oct 2008).</li>"
                 "<li><strong>systemic contagion:</strong> illiquid CDOs forced hedge funds to fire-sell liquid high-rated assets, "
                 "banks hoarded cash for SIV credit lines, and credit tightened globally.</li>"
+                "</ul>"
+            ),
+        },
+        {
+            "title": "kaplan schweser highlights & stress metrics",
+            "html": (
+                "<ul>"
+                "<li><strong>subprime loan features:</strong> 30-yr <em>2-28 ARMs</em> (2-yr teaser reset), 100% LTV, "
+                "interest-only, <em>NINJA</em> (no income/job/assets), and <em>liar loans</em> (unverified income).</li>"
+                "<li><strong>rating agency failure:</strong> gave senior CDO tranches AAA using <em>prime historical data</em>, "
+                "unverified issuer inputs, and an <em>issuer-pays conflict of interest</em>.</li>"
+                "<li><strong>peak stress metrics (exam favorites):</strong> repo haircuts jumped from <strong>0% to ~45%</strong> "
+                "(Sept 2008); <strong>LIBOR-OIS spread</strong> spiked from ~0% to <strong>&gt;3.6%</strong>.</li>"
+                "<li><strong>Fed &amp; US response programs:</strong> cut rates, opened discount window to investment banks, "
+                "<strong>TAF</strong> (Term Auction Facility for depository banks), <strong>PDCF</strong> (Primary Dealer Credit "
+                "Facility via repos), Fannie/Freddie bailout (Sept 2008), and <strong>TARP</strong> (Oct 2008).</li>"
                 "</ul>"
             ),
         },
@@ -602,6 +818,22 @@ BOOK1_CHAPTER_NOTES: dict[str, list[dict[str, Any]]] = {
                 "with the Code, <strong>local law takes precedence</strong> (whereas for overlapping cultural/professional customs, "
                 "apply the higher standard). Violations risk <strong>temporary suspension or permanent removal</strong> from GARP "
                 "Membership and removal of the right to use the FRM designation.</li>"
+                "</ul>"
+            ),
+        },
+        {
+            "title": "kaplan schweser highlights & exam trap",
+            "html": (
+                "<ul>"
+                "<li><strong>5-section structure:</strong> <em>Principles</em> (1. Professional Integrity &amp; Ethical Conduct, "
+                "2. Conflict of Interest, 3. Confidentiality) + <em>Professional Standards</em> (4. Fundamental Responsibilities, "
+                "5. Best Practices).</li>"
+                "<li><strong>key exam trap — overlapping standards vs. law:</strong> among overlapping ethical standards or local "
+                "customs (Sec. 1.7), apply the <strong>highest standard</strong>; if the Code conflicts with binding local "
+                "<em>laws or regulations</em> (LO 11.b), <strong>local law takes priority</strong>.</li>"
+                "<li><strong>cannot delegate ethics (Sec. 4.2):</strong> members cannot outsource or delegate ethical "
+                "responsibilities; must also disclose limits of personal expertise (4.5), indicate departures from generally "
+                "accepted practices (5.2), and distinguish <em>fact from opinion</em> (5.4).</li>"
                 "</ul>"
             ),
         },
