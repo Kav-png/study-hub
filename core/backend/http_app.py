@@ -84,7 +84,8 @@ SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
     "/gemini/voice-ask": ai_flows.handle_voice_ask,
     "/gemini/tts": ai_flows.handle_tts,
     "/gemini/flashcard": ai_flows.handle_ai_flashcard,
-    "/gemini/chunk-check": ai_flows.handle_chunk_check,
+    "/gemini/chunk-check": ai_flows.handle_unit_chunks,
+    "/gemini/unit-chunks": ai_flows.handle_unit_chunks,
     "/gemini/grade-proof": ai_flows.handle_grade_proof,
     "/gemini/explain": ai_flows.handle_explain,
 }

@@ -1,14 +1,18 @@
-/* Chunked Reading Recall: splits long units into bite-sized chunks with Gemini MCQ + fill-in-the-blank checks */
+/* Full-Screen Chunked Reading Mode: 1 Gemini call splits a unit into balanced chunks + easy MCQs & fill-in-the-blanks */
 
 import { lucide } from "../icons.js";
 import { state } from "../state.js";
 import { api, refreshUsage } from "../api.js";
-import { escapeHtml, showToast } from "../components/ui.js";
+import { escapeHtml, renderSimpleMarkdown, showToast } from "../components/ui.js";
+import { renderMath } from "../math.js";
 import { renderSidebar } from "./shell.js";
 
-const STORAGE_KEY = "study_hub_chunk_reader_v2";
-const MAX_BLOCKS_PER_CHUNK = 4;
-const busyChunks = new Set();
+const STORAGE_KEY = "study_hub_unit_chunks_v3";
+
+let overlayEl = null;
+let keyHandler = null;
+let prevOverflow = "";
+let activeSession = null;
 
 function loadStore() {
   try {
@@ -27,23 +31,16 @@ function saveStore(store) {
   }
 }
 
-function getUnitChunkState(uid) {
+function getCachedUnit(uid) {
   const store = loadStore();
-  const s = store[uid];
-  return {
-    active: Boolean(s?.active),
-    index: Math.max(0, Number(s?.index) || 0),
-    checks: s?.checks && typeof s.checks === "object" ? s.checks : {},
-    answers: s?.answers && typeof s.answers === "object" ? s.answers : {},
-  };
+  return store[uid] || null;
 }
 
-function setUnitChunkState(uid, patch) {
+function setCachedUnit(uid, data) {
   const store = loadStore();
-  const cur = getUnitChunkState(uid);
-  store[uid] = { ...cur, ...patch };
+  if (data) store[uid] = data;
+  else delete store[uid];
   saveStore(store);
-  return store[uid];
 }
 
 function normalizeAnswer(str) {
@@ -54,367 +51,417 @@ function normalizeAnswer(str) {
     .trim();
 }
 
-function groupElementsIntoChunks(container) {
-  if (container.classList.contains("lesson-steps")) {
-    const steps = [...container.querySelectorAll(":scope > .lesson-step")];
-    return steps.map((el) => [el]);
+function closeChunkOverlay() {
+  if (keyHandler) {
+    document.removeEventListener("keydown", keyHandler);
+    keyHandler = null;
   }
-  const kids = [...container.children].filter((el) => {
-    const tag = el.tagName?.toLowerCase();
-    return tag !== "script" && tag !== "style";
+  if (overlayEl) {
+    overlayEl.remove();
+    overlayEl = null;
+  }
+  document.body.style.overflow = prevOverflow;
+  activeSession = null;
+}
+
+function renderMcqsHtml(mcqs, ans) {
+  if (!Array.isArray(mcqs) || !mcqs.length) return "";
+  const picks = ans.mcqPicks || {};
+  return mcqs
+    .map((mcq, mi) => {
+      const picked = typeof picks[mi] === "number" ? picks[mi] : null;
+      const done = picked !== null;
+      return `
+        <div class="cfs-q-block">
+          <div class="cfs-q-label">multiple choice ${mcqs.length > 1 ? mi + 1 : ""}</div>
+          <div class="cfs-q-stem">${escapeHtml(mcq.question)}</div>
+          <div class="cfs-mcq-choices">
+            ${(mcq.choices || [])
+              .map((ch, ci) => {
+                let cls = "cfs-choice";
+                if (done) {
+                  if (ci === mcq.correct_index) cls += " is-correct";
+                  else if (ci === picked) cls += " is-wrong";
+                }
+                return `<button type="button" class="${cls}" data-cfs-mcq="${mi}" data-cfs-choice="${ci}">${escapeHtml(ch)}</button>`;
+              })
+              .join("")}
+          </div>
+          ${
+            done && mcq.explanation
+              ? `<div class="cfs-q-expl ${picked === mcq.correct_index ? "is-correct" : "is-wrong"}">${picked === mcq.correct_index ? "correct — " : "not quite — "}${escapeHtml(mcq.explanation)}</div>`
+              : ""
+          }
+        </div>`;
+    })
+    .join("");
+}
+
+function renderBlanksHtml(blanks, ans) {
+  if (!Array.isArray(blanks) || !blanks.length) return "";
+  const fbState = ans.blanks || {};
+  return blanks
+    .map((fb, fi) => {
+      const st = fbState[fi] || {};
+      const checked = Boolean(st.checked);
+      const ok = Boolean(st.correct);
+      const val = String(st.input || "");
+      return `
+        <div class="cfs-q-block">
+          <div class="cfs-q-label">fill in the blank ${blanks.length > 1 ? fi + 1 : ""}</div>
+          <div class="cfs-q-stem">${escapeHtml(fb.prompt)}</div>
+          <div class="cfs-fb-row">
+            <input
+              type="text"
+              class="text-input raw-case cfs-fb-input ${checked ? (ok ? "is-correct" : "is-wrong") : ""}"
+              placeholder="${fb.hint ? `hint: ${escapeHtml(fb.hint)}` : "type the missing term…"}"
+              value="${escapeHtml(val)}"
+              data-cfs-fb-input="${fi}"
+            />
+            <button type="button" class="btn btn-sm" data-cfs-fb-check="${fi}">check</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-cfs-fb-reveal="${fi}">reveal</button>
+          </div>
+          ${
+            checked
+              ? `<div class="cfs-q-expl ${ok ? "is-correct" : "is-wrong"}">
+                  ${ok ? `correct — "${escapeHtml(fb.answer)}"` : `answer: "${escapeHtml(fb.answer)}"`}
+                  ${fb.explanation ? ` · ${escapeHtml(fb.explanation)}` : ""}
+                </div>`
+              : ""
+          }
+        </div>`;
+    })
+    .join("");
+}
+
+function saveSessionAnswers() {
+  if (!activeSession) return;
+  const cached = getCachedUnit(activeSession.uid);
+  if (!cached) return;
+  setCachedUnit(activeSession.uid, {
+    ...cached,
+    lastIndex: activeSession.index,
+    answers: activeSession.answers,
   });
-  if (kids.length <= 2) return kids.length ? [kids] : [];
-
-  const chunks = [];
-  let current = [];
-  for (const el of kids) {
-    const tag = el.tagName?.toLowerCase() || "";
-    const isHeading = tag === "h2" || tag === "h3" || tag === "h4";
-    if (isHeading && current.length > 0) {
-      chunks.push(current);
-      current = [el];
-      continue;
-    }
-    current.push(el);
-    if (current.length >= MAX_BLOCKS_PER_CHUNK && !isHeading) {
-      chunks.push(current);
-      current = [];
-    }
-  }
-  if (current.length) chunks.push(current);
-  if (chunks.length > 1 && chunks[chunks.length - 1].length === 1) {
-    const tag = chunks[chunks.length - 1][0].tagName?.toLowerCase();
-    if (tag === "h2" || tag === "h3" || tag === "h4") {
-      chunks[chunks.length - 2].push(...chunks.pop());
-    }
-  }
-  return chunks;
 }
 
-function getChunkContainer(sec) {
-  return sec.querySelector(":scope > .lesson-steps") || sec.querySelector(":scope > .md-body");
-}
+function renderOverlay() {
+  if (!overlayEl || !activeSession) return;
+  const { uid, title, chunks, index, loading, error, model, costTier, answers } = activeSession;
+  const total = chunks.length;
+  const pct = total ? Math.round(((index + 1) / total) * 100) : 0;
 
-function extractChunkText(group) {
-  return group
-    .map((el) => (el.innerText || el.textContent || "").trim())
-    .filter(Boolean)
-    .join("\n\n")
-    .slice(0, 3500);
-}
+  let bodyHtml = "";
+  let footerHtml = "";
 
-function clearChunking(sec) {
-  sec.classList.remove("is-chunked");
-  sec.querySelectorAll(".cr-chunk-hidden").forEach((el) => el.classList.remove("cr-chunk-hidden"));
-  sec.querySelectorAll(".cr-chunk-active").forEach((el) => el.classList.remove("cr-chunk-active"));
-  sec.querySelector(":scope > .cr-controls")?.remove();
-}
+  if (loading) {
+    bodyHtml = `
+      <div class="cfs-state-box">
+        <div class="cfs-spinner"></div>
+        <h3>splitting unit into digestible chunks…</h3>
+        <p class="muted-text">one gemini pass builds balanced reading sections plus easy mcqs and fill-in-the-blanks for each chunk.</p>
+      </div>`;
+  } else if (error) {
+    bodyHtml = `
+      <div class="cfs-state-box">
+        <h3>couldn't build chunks</h3>
+        <p class="muted-text">${escapeHtml(error)}</p>
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <button type="button" class="btn btn-sm btn-primary" data-cfs-regen>${lucide("rotate-ccw", 12)} <span>try again</span></button>
+          <button type="button" class="btn btn-sm btn-ghost" data-cfs-close>close</button>
+        </div>
+      </div>`;
+  } else if (total > 0) {
+    const ch = chunks[index];
+    const chKey = String(index);
+    const ans = answers[chKey] || { mcqPicks: {}, blanks: {} };
+    const mcqCount = (ch.mcqs || []).length;
+    const fbCount = (ch.fill_blanks || []).length;
+    const isLast = index >= total - 1;
 
-function renderCheckBodyHtml(uid, idx, check, ans, isBusy) {
-  if (isBusy) {
-    return `<div class="cr-check-empty">generating quick mcq &amp; fill-in-the-blank with gemini…</div>`;
-  }
-  if (!check) {
-    return `<div class="cr-check-empty">generate a quick 2-question concept check (1 mcq + 1 fill-in-the-blank) grounded in this chunk only.</div>`;
-  }
+    bodyHtml = `
+      <article class="cfs-article">
+        <div class="cfs-chunk-kicker">chunk ${index + 1} of ${total}</div>
+        <h1 class="cfs-chunk-title">${escapeHtml(ch.title || `part ${index + 1}`)}</h1>
+        <div class="cfs-content md-body">${renderSimpleMarkdown(ch.content_md || "")}</div>
 
-  const mcq = check.mcq;
-  const fb = check.fill_blank;
-  const picked = typeof ans?.mcqPick === "number" ? ans.mcqPick : null;
-  const mcqDone = picked !== null && mcq;
+        ${
+          mcqCount || fbCount
+            ? `
+              <section class="cfs-checks">
+                <div class="cfs-checks-head">
+                  <span class="cfs-checks-title">${lucide("sparkles", 13)} <span>quick check</span></span>
+                  <span class="cfs-checks-meta">${mcqCount ? `${mcqCount} mcq` : ""}${mcqCount && fbCount ? " · " : ""}${fbCount ? `${fbCount} fill-in-the-blank` : ""}</span>
+                </div>
+                ${renderMcqsHtml(ch.mcqs, ans)}
+                ${renderBlanksHtml(ch.fill_blanks, ans)}
+              </section>`
+            : ""
+        }
+      </article>
+    `;
 
-  const mcqHtml = mcq
-    ? `
-      <div class="cr-q-block">
-        <div class="cr-q-label">multiple choice</div>
-        <div class="cr-q-stem">${escapeHtml(mcq.question)}</div>
-        <div class="cr-mcq-choices">
-          ${mcq.choices
-            .map((ch, ci) => {
-              let cls = "cr-choice";
-              if (mcqDone) {
-                if (ci === mcq.correct_index) cls += " is-correct";
-                else if (ci === picked) cls += " is-wrong";
-              }
-              return `<button type="button" class="${cls}" data-cr-mcq-pick="${ci}">${escapeHtml(ch)}</button>`;
-            })
+    footerHtml = `
+      <footer class="cfs-footer">
+        <button type="button" class="btn btn-sm btn-ghost" data-cfs-prev ${index === 0 ? "disabled" : ""}>prev</button>
+        <div class="cfs-dots" role="tablist" aria-label="chunks">
+          ${chunks
+            .map(
+              (_, i) =>
+                `<button type="button" class="cfs-dot ${i === index ? "is-active" : i < index ? "is-done" : ""}" data-cfs-jump="${i}" title="chunk ${i + 1}"></button>`
+            )
             .join("")}
         </div>
         ${
-          mcqDone && mcq.explanation
-            ? `<div class="cr-q-expl ${picked === mcq.correct_index ? "is-correct" : "is-wrong"}">${picked === mcq.correct_index ? "correct — " : "not quite — "}${escapeHtml(mcq.explanation)}</div>`
-            : ""
+          isLast
+            ? `<button type="button" class="btn btn-sm btn-primary" data-cfs-finish>
+                ${lucide("check-circle-2", 13)} <span>finish &amp; go to unit questions</span>
+              </button>`
+            : `<button type="button" class="btn btn-sm btn-primary" data-cfs-next>
+                <span>next chunk</span>
+              </button>`
         }
-      </div>`
-    : "";
-
-  const fbChecked = Boolean(ans?.fbChecked);
-  const fbCorrect = Boolean(ans?.fbCorrect);
-  const fbVal = String(ans?.fbInput || "");
-  const fbHtml = fb
-    ? `
-      <div class="cr-q-block">
-        <div class="cr-q-label">fill in the blank</div>
-        <div class="cr-q-stem">${escapeHtml(fb.prompt)}</div>
-        <div class="cr-fb-row">
-          <input
-            type="text"
-            class="text-input raw-case cr-fb-input ${fbChecked ? (fbCorrect ? "is-correct" : "is-wrong") : ""}"
-            placeholder="${fb.hint ? `hint: ${escapeHtml(fb.hint)}` : "type the missing term…"}"
-            value="${escapeHtml(fbVal)}"
-            data-cr-fb-input
-          />
-          <button type="button" class="btn btn-sm" data-cr-fb-check>check</button>
-          <button type="button" class="btn btn-sm btn-ghost" data-cr-fb-reveal>reveal</button>
-        </div>
-        ${
-          fbChecked
-            ? `<div class="cr-q-expl ${fbCorrect ? "is-correct" : "is-wrong"}">
-                ${fbCorrect ? `correct — "${escapeHtml(fb.answer)}"` : `answer: "${escapeHtml(fb.answer)}"`}
-                ${fb.explanation ? ` · ${escapeHtml(fb.explanation)}` : ""}
-              </div>`
-            : ""
-        }
-      </div>`
-    : "";
-
-  const modelNote = check.model
-    ? `<span class="cr-model-tag">${escapeHtml(check.model)}${check.cost_tier ? ` · ${escapeHtml(check.cost_tier)}` : ""}</span>`
-    : "";
-
-  return `${mcqHtml}${fbHtml}${modelNote ? `<div class="cr-meta-row">${modelNote}</div>` : ""}`;
-}
-
-function applyChunking(sec, uid) {
-  const container = getChunkContainer(sec);
-  if (!container) return false;
-  const chunks = groupElementsIntoChunks(container);
-  if (chunks.length <= 1) {
-    clearChunking(sec);
-    return false;
+      </footer>
+    `;
   }
 
-  const st = getUnitChunkState(uid);
-  const idx = Math.max(0, Math.min(chunks.length - 1, st.index));
-  if (idx !== st.index) setUnitChunkState(uid, { index: idx });
-
-  sec.classList.add("is-chunked");
-  chunks.forEach((group, gi) => {
-    const visible = gi === idx;
-    group.forEach((el) => {
-      el.classList.toggle("cr-chunk-hidden", !visible);
-      el.classList.toggle("cr-chunk-active", visible);
-    });
-  });
-
-  const existingControls = sec.querySelector(":scope > .cr-controls");
-  if (existingControls) existingControls.remove();
-
-  const key = String(idx);
-  const busyKey = `${uid}:${key}`;
-  const isBusy = busyChunks.has(busyKey);
-  const check = st.checks[key] || null;
-  const ans = st.answers[key] || {};
-  const isLast = idx >= chunks.length - 1;
-  const pct = Math.round(((idx + 1) / chunks.length) * 100);
-  const unitTitle = sec.getAttribute("data-unit-title") || "unit";
-  const modId = state.route?.id || "";
-
-  const controls = document.createElement("div");
-  controls.className = "cr-controls";
-  controls.innerHTML = `
-    <div class="cr-progress-row">
-      <div class="cr-progress-track" aria-hidden="true">
-        <span class="cr-progress-fill" style="width:${pct}%"></span>
-      </div>
-      <span class="cr-progress-label">chunk ${idx + 1} of ${chunks.length}</span>
-    </div>
-    <div class="cr-check-card">
-      <div class="cr-check-head">
-        <span class="cr-check-title">${lucide("sparkles", 12)} <span>concept check (mcq + blank)</span></span>
-        <button type="button" class="btn btn-sm ${check ? "btn-ghost" : ""}" data-cr-gen ${isBusy ? "disabled" : ""}>
-          ${lucide(check ? "rotate-ccw" : "sparkles", 12)} <span>${isBusy ? "generating…" : check ? "new check" : "generate check"}</span>
-        </button>
-      </div>
-      ${renderCheckBodyHtml(uid, idx, check, ans, isBusy)}
-    </div>
-    <div class="cr-btn-row">
-      <div class="cr-btn-group">
-        <button type="button" class="btn btn-sm btn-ghost" data-cr-prev ${idx === 0 ? "disabled" : ""}>prev</button>
-        <button type="button" class="btn btn-sm btn-ghost" data-cr-exit>show all</button>
-      </div>
-      <div class="cr-btn-group">
-        ${
-          isLast
-            ? `<button type="button" class="btn btn-sm btn-primary" data-cr-finish>
-                ${lucide("check-circle-2", 12)} <span>all chunks done · go to questions</span>
-              </button>`
-            : `<button type="button" class="btn btn-sm btn-primary" data-cr-next>
-                <span>got it · next chunk</span>
-              </button>`
-        }
-      </div>
+  overlayEl.innerHTML = `
+    <div class="cfs-shell" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+      <header class="cfs-header">
+        <div class="cfs-head-left">
+          <span class="cfs-unit-badge">${lucide("layers", 12)} <span>chunk mode</span></span>
+          <span class="cfs-unit-title">${escapeHtml(title)}</span>
+          ${model ? `<span class="cfs-model-tag">${escapeHtml(model)}${costTier ? ` · ${escapeHtml(costTier)}` : ""}</span>` : ""}
+        </div>
+        <div class="cfs-head-right">
+          ${total ? `<span class="cfs-progress-text">${index + 1}/${total}</span>` : ""}
+          ${!loading && total ? `<button type="button" class="btn btn-sm btn-ghost" data-cfs-regen title="regenerate chunks with gemini">${lucide("rotate-ccw", 12)} <span>regenerate</span></button>` : ""}
+          <button type="button" class="btn btn-sm btn-ghost" data-cfs-close title="close (esc)"><span>close</span></button>
+        </div>
+      </header>
+      ${total ? `<div class="cfs-top-progress"><span style="width:${pct}%"></span></div>` : ""}
+      <main class="cfs-main" id="cfsMainScroll">${bodyHtml}</main>
+      ${footerHtml}
     </div>
   `;
 
-  container.insertAdjacentElement("afterend", controls);
-
-  controls.querySelector("[data-cr-gen]")?.addEventListener("click", async () => {
-    const chunkText = extractChunkText(chunks[idx]);
-    if (chunkText.length < 20) {
-      return showToast("this chunk is too short to generate questions");
-    }
-    busyChunks.add(busyKey);
-    applyChunking(sec, uid);
-    try {
-      const res = await api("/api/gemini/chunk-check", {
-        method: "POST",
-        body: JSON.stringify({
-          module_id: modId,
-          unit_title: unitTitle,
-          chunk_index: idx,
-          chunk_text: chunkText,
-        }),
-      });
-      const cur = getUnitChunkState(uid);
-      setUnitChunkState(uid, {
-        checks: { ...cur.checks, [key]: { mcq: res.mcq, fill_blank: res.fill_blank, model: res.model, cost_tier: res.cost_tier } },
-        answers: { ...cur.answers, [key]: {} },
-      });
-      refreshUsage(renderSidebar);
-    } catch (err) {
-      showToast(err.message || "failed to generate chunk check");
-    } finally {
-      busyChunks.delete(busyKey);
-      applyChunking(sec, uid);
-    }
-  });
-
-  controls.querySelectorAll("[data-cr-mcq-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const pick = Number(btn.getAttribute("data-cr-mcq-pick"));
-      const cur = getUnitChunkState(uid);
-      setUnitChunkState(uid, {
-        answers: { ...cur.answers, [key]: { ...(cur.answers[key] || {}), mcqPick: pick } },
-      });
-      applyChunking(sec, uid);
-    });
-  });
-
-  const fbInput = controls.querySelector("[data-cr-fb-input]");
-  const saveFbInput = () => {
-    const cur = getUnitChunkState(uid);
-    setUnitChunkState(uid, {
-      answers: { ...cur.answers, [key]: { ...(cur.answers[key] || {}), fbInput: fbInput?.value || "" } },
-    });
-  };
-  fbInput?.addEventListener("input", saveFbInput);
-  fbInput?.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      controls.querySelector("[data-cr-fb-check]")?.click();
-    }
-  });
-
-  controls.querySelector("[data-cr-fb-check]")?.addEventListener("click", () => {
-    if (!check?.fill_blank) return;
-    const raw = fbInput?.value || "";
-    const norm = normalizeAnswer(raw);
-    const accepted = [check.fill_blank.answer, ...(check.fill_blank.acceptable || [])].map(normalizeAnswer).filter(Boolean);
-    const ok = Boolean(norm) && accepted.some((a) => a === norm);
-    const cur = getUnitChunkState(uid);
-    setUnitChunkState(uid, {
-      answers: { ...cur.answers, [key]: { ...(cur.answers[key] || {}), fbInput: raw, fbChecked: true, fbCorrect: ok } },
-    });
-    applyChunking(sec, uid);
-  });
-
-  controls.querySelector("[data-cr-fb-reveal]")?.addEventListener("click", () => {
-    if (!check?.fill_blank) return;
-    const cur = getUnitChunkState(uid);
-    setUnitChunkState(uid, {
-      answers: { ...cur.answers, [key]: { ...(cur.answers[key] || {}), fbInput: check.fill_blank.answer, fbChecked: true, fbCorrect: false } },
-    });
-    applyChunking(sec, uid);
-  });
-
-  controls.querySelector("[data-cr-prev]")?.addEventListener("click", () => {
-    setUnitChunkState(uid, { active: true, index: Math.max(0, idx - 1) });
-    applyChunking(sec, uid);
-    sec.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-
-  controls.querySelector("[data-cr-next]")?.addEventListener("click", () => {
-    setUnitChunkState(uid, { active: true, index: Math.min(chunks.length - 1, idx + 1) });
-    applyChunking(sec, uid);
-    sec.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-
-  controls.querySelector("[data-cr-exit]")?.addEventListener("click", () => {
-    setUnitChunkState(uid, { active: false });
-    clearChunking(sec);
-    syncToggleButton(sec, false);
-  });
-
-  controls.querySelector("[data-cr-finish]")?.addEventListener("click", () => {
-    setUnitChunkState(uid, { active: false, index: 0 });
-    clearChunking(sec);
-    syncToggleButton(sec, false);
-    const quizEl = sec.querySelector(".unit-quiz-wrap");
-    if (quizEl) {
-      quizEl.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-    showToast("all chunks reviewed — try the unit questions");
-  });
-
-  return true;
+  renderMath(overlayEl);
+  wireOverlayEvents(uid);
 }
 
-function syncToggleButton(sec, active) {
-  const btn = sec.querySelector("[data-cr-toggle]");
-  if (!btn) return;
-  btn.classList.toggle("is-active", active);
-  const lbl = btn.querySelector("span");
-  if (lbl) lbl.textContent = active ? "full view" : "chunk mode";
+function wireOverlayEvents(uid) {
+  if (!overlayEl || !activeSession) return;
+  overlayEl.querySelectorAll("[data-cfs-close]").forEach((el) => el.addEventListener("click", closeChunkOverlay));
+  overlayEl.querySelector("[data-cfs-regen]")?.addEventListener("click", () => loadChunksForUnit(activeSession.modId, uid, activeSession.title, true));
+
+  overlayEl.querySelector("[data-cfs-prev]")?.addEventListener("click", () => {
+    if (activeSession.index > 0) {
+      activeSession.index -= 1;
+      saveSessionAnswers();
+      renderOverlay();
+      document.getElementById("cfsMainScroll")?.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
+
+  overlayEl.querySelector("[data-cfs-next]")?.addEventListener("click", () => {
+    if (activeSession.index < activeSession.chunks.length - 1) {
+      activeSession.index += 1;
+      saveSessionAnswers();
+      renderOverlay();
+      document.getElementById("cfsMainScroll")?.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  });
+
+  overlayEl.querySelectorAll("[data-cfs-jump]").forEach((dot) => {
+    dot.addEventListener("click", () => {
+      const target = Number(dot.getAttribute("data-cfs-jump"));
+      if (Number.isFinite(target) && target >= 0 && target < activeSession.chunks.length) {
+        activeSession.index = target;
+        saveSessionAnswers();
+        renderOverlay();
+        document.getElementById("cfsMainScroll")?.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+  });
+
+  overlayEl.querySelector("[data-cfs-finish]")?.addEventListener("click", () => {
+    const unitId = activeSession.uid;
+    closeChunkOverlay();
+    const sec = document.getElementById(unitId);
+    const quizEl = sec?.querySelector(".unit-quiz-wrap") || sec;
+    quizEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    showToast("all chunks done — try the unit questions");
+  });
+
+  const chKey = String(activeSession.index);
+  const ensureAns = () => {
+    if (!activeSession.answers[chKey]) activeSession.answers[chKey] = { mcqPicks: {}, blanks: {} };
+    if (!activeSession.answers[chKey].mcqPicks) activeSession.answers[chKey].mcqPicks = {};
+    if (!activeSession.answers[chKey].blanks) activeSession.answers[chKey].blanks = {};
+    return activeSession.answers[chKey];
+  };
+
+  overlayEl.querySelectorAll("[data-cfs-mcq]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mi = Number(btn.getAttribute("data-cfs-mcq"));
+      const ci = Number(btn.getAttribute("data-cfs-choice"));
+      const ans = ensureAns();
+      ans.mcqPicks[mi] = ci;
+      saveSessionAnswers();
+      const scrollTop = document.getElementById("cfsMainScroll")?.scrollTop || 0;
+      renderOverlay();
+      const main = document.getElementById("cfsMainScroll");
+      if (main) main.scrollTop = scrollTop;
+    });
+  });
+
+  overlayEl.querySelectorAll("[data-cfs-fb-input]").forEach((input) => {
+    const fi = Number(input.getAttribute("data-cfs-fb-input"));
+    input.addEventListener("input", () => {
+      const ans = ensureAns();
+      ans.blanks[fi] = { ...(ans.blanks[fi] || {}), input: input.value };
+      saveSessionAnswers();
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        overlayEl?.querySelector(`[data-cfs-fb-check="${fi}"]`)?.click();
+      }
+    });
+  });
+
+  overlayEl.querySelectorAll("[data-cfs-fb-check]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fi = Number(btn.getAttribute("data-cfs-fb-check"));
+      const fb = activeSession.chunks[activeSession.index]?.fill_blanks?.[fi];
+      if (!fb) return;
+      const inputEl = overlayEl.querySelector(`[data-cfs-fb-input="${fi}"]`);
+      const raw = inputEl?.value || "";
+      const norm = normalizeAnswer(raw);
+      const accepted = [fb.answer, ...(fb.acceptable || [])].map(normalizeAnswer).filter(Boolean);
+      const ok = Boolean(norm) && accepted.some((a) => a === norm);
+      const ans = ensureAns();
+      ans.blanks[fi] = { input: raw, checked: true, correct: ok };
+      saveSessionAnswers();
+      const scrollTop = document.getElementById("cfsMainScroll")?.scrollTop || 0;
+      renderOverlay();
+      const main = document.getElementById("cfsMainScroll");
+      if (main) main.scrollTop = scrollTop;
+    });
+  });
+
+  overlayEl.querySelectorAll("[data-cfs-fb-reveal]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fi = Number(btn.getAttribute("data-cfs-fb-reveal"));
+      const fb = activeSession.chunks[activeSession.index]?.fill_blanks?.[fi];
+      if (!fb) return;
+      const ans = ensureAns();
+      ans.blanks[fi] = { input: fb.answer, checked: true, correct: false };
+      saveSessionAnswers();
+      const scrollTop = document.getElementById("cfsMainScroll")?.scrollTop || 0;
+      renderOverlay();
+      const main = document.getElementById("cfsMainScroll");
+      if (main) main.scrollTop = scrollTop;
+    });
+  });
+}
+
+async function loadChunksForUnit(modId, uid, title, force = false) {
+  if (!activeSession || activeSession.uid !== uid) return;
+  if (!force) {
+    const cached = getCachedUnit(uid);
+    if (cached && Array.isArray(cached.chunks) && cached.chunks.length) {
+      activeSession.chunks = cached.chunks;
+      activeSession.index = Math.max(0, Math.min(cached.chunks.length - 1, Number(cached.lastIndex) || 0));
+      activeSession.answers = cached.answers || {};
+      activeSession.model = cached.model || "";
+      activeSession.costTier = cached.costTier || "";
+      activeSession.loading = false;
+      activeSession.error = "";
+      renderOverlay();
+      return;
+    }
+  }
+
+  activeSession.loading = true;
+  activeSession.error = "";
+  renderOverlay();
+
+  try {
+    const res = await api("/api/gemini/unit-chunks", {
+      method: "POST",
+      body: JSON.stringify({ module_id: modId, unit_id: uid }),
+    });
+    if (!activeSession || activeSession.uid !== uid) return;
+    const chunks = Array.isArray(res.chunks) ? res.chunks : [];
+    activeSession.chunks = chunks;
+    activeSession.index = 0;
+    activeSession.answers = {};
+    activeSession.model = res.model || "";
+    activeSession.costTier = res.cost_tier || "";
+    activeSession.loading = false;
+    activeSession.error = "";
+    setCachedUnit(uid, {
+      chunks,
+      lastIndex: 0,
+      answers: {},
+      model: res.model || "",
+      costTier: res.cost_tier || "",
+    });
+    refreshUsage(renderSidebar);
+    renderOverlay();
+  } catch (err) {
+    if (!activeSession || activeSession.uid !== uid) return;
+    activeSession.loading = false;
+    activeSession.error = err.message || "failed to generate unit chunks";
+    renderOverlay();
+  }
+}
+
+export function openChunkFullscreen(modId, uid, title) {
+  closeChunkOverlay();
+  prevOverflow = document.body.style.overflow;
+  document.body.style.overflow = "hidden";
+
+  activeSession = {
+    modId,
+    uid,
+    title: title || "unit",
+    chunks: [],
+    index: 0,
+    answers: {},
+    model: "",
+    costTier: "",
+    loading: true,
+    error: "",
+  };
+
+  overlayEl = document.createElement("div");
+  overlayEl.className = "cfs-overlay";
+  document.body.appendChild(overlayEl);
+
+  keyHandler = (ev) => {
+    if (ev.key === "Escape") closeChunkOverlay();
+  };
+  document.addEventListener("keydown", keyHandler);
+
+  loadChunksForUnit(modId, uid, title, false);
 }
 
 export function renderChunkToggleBtnHtml(uid) {
-  const active = getUnitChunkState(uid).active;
-  return `<button type="button" class="btn btn-sm btn-ghost ${active ? "is-active" : ""}" data-cr-toggle="${escapeHtml(uid)}" title="break this unit into bite-sized chunks with gemini mcq + fill-in-the-blank checks">
-    ${lucide("layers", 12)} <span>${active ? "full view" : "chunk mode"}</span>
+  const hasCache = Boolean(getCachedUnit(uid)?.chunks?.length);
+  return `<button type="button" class="btn btn-sm btn-ghost ${hasCache ? "is-active" : ""}" data-cr-toggle="${escapeHtml(uid)}" title="open full-screen chunked reading with easy mcqs & fill-in-the-blanks (1 gemini call)">
+    ${lucide("maximize-2", 12)} <span>${hasCache ? "chunk reader" : "chunk mode"}</span>
   </button>`;
 }
 
 export function wireChunkReaders(page) {
+  const modId = state.route?.id || "";
   page.querySelectorAll('.unit-section[data-is-content="1"]').forEach((sec) => {
     const uid = sec.id;
-    if (!uid) return;
-    const container = getChunkContainer(sec);
-    const toggleBtn = sec.querySelector(`[data-cr-toggle="${CSS.escape(uid)}"]`);
-    if (!container || !toggleBtn) return;
-
-    const chunks = groupElementsIntoChunks(container);
-    if (chunks.length <= 1) {
-      toggleBtn.style.display = "none";
-      return;
-    }
-
-    if (getUnitChunkState(uid).active) {
-      applyChunking(sec, uid);
-      syncToggleButton(sec, true);
-    }
-
-    toggleBtn.addEventListener("click", () => {
-      const nextActive = !sec.classList.contains("is-chunked");
-      setUnitChunkState(uid, { active: nextActive });
-      if (nextActive) {
-        const applied = applyChunking(sec, uid);
-        syncToggleButton(sec, applied);
-        if (applied) showToast("chunk mode on — read one section at a time");
-      } else {
-        clearChunking(sec);
-        syncToggleButton(sec, false);
-      }
-    });
+    const title = sec.getAttribute("data-unit-title") || "unit";
+    const btn = sec.querySelector(`[data-cr-toggle="${CSS.escape(uid)}"]`);
+    if (!uid || !btn) return;
+    btn.addEventListener("click", () => openChunkFullscreen(modId, uid, title));
   });
 }

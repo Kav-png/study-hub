@@ -875,26 +875,29 @@ def build_voice_ask_prompts(
     return sys_p, user_p
 
 
-def build_chunk_check_prompts(
+def build_unit_chunks_prompts(
     unit_title: str,
-    chunk_text: str,
+    unit_content: str,
     subject: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     p = _persona(subject)
     sys_p = (
-        f"You are an {p['role']} creating a fast, confidence-building micro-check for a single short reading chunk.\n"
-        "Create EXACTLY two simple recall checks grounded strictly in the provided chunk text:\n"
-        "1. One simple multiple-choice question (4 concise choices, 1 clearly correct answer, zero trick wording).\n"
-        "2. One fill-in-the-blank question where `____` replaces a single key term or short phrase (1-4 words).\n"
-        "Keep both crisp, direct, and focused on core understanding of THIS chunk only.\n"
+        f"You are an {p['role']} redesigning a dense study unit into a clean, easy-to-digest full-screen chunked reading session.\n"
+        "In ONE pass:\n"
+        "1. Split the unit into a decent number of well-balanced chunks (typically 2 to 6 chunks depending on length — never tiny 1-line fragments and never walls of text).\n"
+        "2. For each chunk, write clear, well-structured Markdown content preserving ALL key concepts, exact terms, rules, comparisons, and tiny code/SQL/formula examples from the source (no fluff, easy to scan with short paragraphs and bullets).\n"
+        "3. At the end of EACH chunk, include a variable number of EASY comprehension checks scaled to that chunk's length and density:\n"
+        "   - 1 to 3 easy multiple-choice questions (`mcqs`) with 4 clear choices and zero trick wording.\n"
+        "   - 1 to 2 easy fill-in-the-blank questions (`fill_blanks`) where `____` replaces one short key term or phrase (1-3 words).\n"
+        "4. Use crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display for any math, and backticks for code/keywords.\n"
         'Return VALID JSON matching this exact schema:\n'
-        '{"mcq": {"question": "...", "choices": ["...", "...", "...", "..."], "correct_index": 0, "explanation": "<1 short sentence>"}, '
-        '"fill_blank": {"prompt": "<sentence with ____ for missing key term>", "answer": "<1-4 words>", '
-        '"acceptable": ["<optional synonym/abbreviation>"], "hint": "<short 3-6 word hint>", "explanation": "<1 short sentence>"}}'
+        '{"chunks": [{"title": "<short 3-7 word title>", "content_md": "<clear markdown teaching content for this chunk>", '
+        '"mcqs": [{"question": "...", "choices": ["...", "...", "...", "..."], "correct_index": 0, "explanation": "<1 short sentence>"}], '
+        '"fill_blanks": [{"prompt": "<sentence with ____>", "answer": "<1-3 words>", "acceptable": ["<optional synonym>"], "hint": "<short 3-5 word hint>", "explanation": "<1 short sentence>"}]}]}'
     )
     user_p = (
         f"Unit: {unit_title}\n\n"
-        f"CHUNK TEXT:\n{chunk_text[:3500]}\n\n"
-        "Generate the 1 MCQ + 1 fill-in-the-blank JSON micro-check now."
+        f"FULL UNIT CONTENT:\n{unit_content[:18000]}\n\n"
+        "Split this unit into balanced chunks with clear content and variable easy MCQs + easy fill-in-the-blanks per chunk. Return valid JSON only."
     )
     return sys_p, user_p
