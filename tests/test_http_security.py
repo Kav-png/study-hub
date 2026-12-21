@@ -166,6 +166,7 @@ class HttpSecurityTests(unittest.TestCase):
         )
         self.assertEqual(st_opt, 204)
         self.assertEqual(hdr_opt.get("Access-Control-Allow-Origin"), ext_origin)
+        self.assertEqual(hdr_opt.get("Access-Control-Allow-Credentials"), "true")
 
         st_get, hdr_get, _ = self._request(
             "GET",
@@ -174,6 +175,7 @@ class HttpSecurityTests(unittest.TestCase):
         )
         self.assertEqual(st_get, 200)
         self.assertEqual(hdr_get.get("Access-Control-Allow-Origin"), ext_origin)
+        self.assertEqual(hdr_get.get("Access-Control-Allow-Credentials"), "true")
 
         st_evil, hdr_evil, _ = self._request(
             "GET",

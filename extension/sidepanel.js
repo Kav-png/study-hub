@@ -43,6 +43,7 @@ async function apiJson(path, options = {}) {
   const url = `${state.serverUrl}${path}`;
   const resp = await fetch(url, {
     ...options,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...(options.headers || {}),
@@ -55,6 +56,9 @@ async function apiJson(path, options = {}) {
     data = {};
   }
   if (!resp.ok) {
+    if (resp.status === 401) {
+      throw new Error("not signed in — click 'open hub' to sign in, then reconnect");
+    }
     throw new Error(data.error || `http ${resp.status}`);
   }
   return data;
