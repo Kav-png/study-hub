@@ -157,6 +157,32 @@ class HttpSecurityTests(unittest.TestCase):
         self.assertEqual(st_unlocked, 200)
         self.assertIn("subjects", json.loads(raw_unlocked))
 
+    def test_chrome_extension_cors(self) -> None:
+        ext_origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        st_opt, hdr_opt, _ = self._request(
+            "OPTIONS",
+            "/api/dp-750/gemini/flashcard",
+            headers={"Origin": ext_origin},
+        )
+        self.assertEqual(st_opt, 204)
+        self.assertEqual(hdr_opt.get("Access-Control-Allow-Origin"), ext_origin)
+
+        st_get, hdr_get, _ = self._request(
+            "GET",
+            "/api/subjects",
+            headers={"Origin": ext_origin},
+        )
+        self.assertEqual(st_get, 200)
+        self.assertEqual(hdr_get.get("Access-Control-Allow-Origin"), ext_origin)
+
+        st_evil, hdr_evil, _ = self._request(
+            "GET",
+            "/api/subjects",
+            headers={"Origin": "https://evil.example"},
+        )
+        self.assertEqual(st_evil, 200)
+        self.assertIsNone(hdr_evil.get("Access-Control-Allow-Origin"))
+
 
 if __name__ == "__main__":
     unittest.main()

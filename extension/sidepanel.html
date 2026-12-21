@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>study hub bridge</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="conn-dot" title="connection status"></span>
+        <span>study hub bridge</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="toggle-settings" class="icon-btn" type="button" title="settings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+        <a id="open-hub-link" class="text-link" href="http://127.0.0.1:8750/frm-part1" target="_blank" rel="noreferrer">open hub</a>
+      </div>
+    </header>
+
+    <section id="settings-panel" class="settings hidden">
+      <label class="field">
+        <span>server url</span>
+        <input id="server-url" type="url" value="http://127.0.0.1:8750" placeholder="http://127.0.0.1:8750" />
+      </label>
+      <div class="row-actions">
+        <button id="save-settings" class="btn secondary" type="button">save &amp; reconnect</button>
+      </div>
+    </section>
+
+    <main class="content">
+      <section class="group">
+        <div class="grid-2">
+          <label class="field">
+            <span>workspace</span>
+            <select id="subject-select"></select>
+          </label>
+          <label class="field">
+            <span>chapter / module</span>
+            <select id="module-select"></select>
+          </label>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="group-head">
+          <label for="selected-text">selected concept</label>
+          <button id="grab-btn" class="mini-btn" type="button">grab selection</button>
+        </div>
+        <textarea id="selected-text" rows="5" placeholder="highlight text on your Kaplan or VitalSource tab, then click grab selection (or right-click -> send selection to study hub flashcard)."></textarea>
+        <div class="meta-line" id="source-meta">no active capture</div>
+        <button id="draft-btn" class="btn primary full" type="button">draft ai flashcard</button>
+      </section>
+
+      <section class="group" id="draft-section">
+        <div class="group-head">
+          <span>flashcard preview</span>
+          <span class="meta-pill" id="model-badge">ready</span>
+        </div>
+        <label class="field">
+          <span>front</span>
+          <textarea id="card-front" rows="2" placeholder="question or active-recall prompt"></textarea>
+        </label>
+        <label class="field">
+          <span>back</span>
+          <textarea id="card-back" rows="4" placeholder="concise answer (supports LaTeX $...$)"></textarea>
+        </label>
+        <label class="field">
+          <span>tag</span>
+          <input id="card-tag" type="text" placeholder="e.g. lo 1.a / var" />
+        </label>
+        <div class="row-actions">
+          <button id="save-card-btn" class="btn primary grow" type="button">save to study hub</button>
+          <button id="clear-card-btn" class="btn secondary" type="button">clear</button>
+        </div>
+      </section>
+
+      <div id="status-banner" class="status hidden" role="status"></div>
+
+      <section class="group">
+        <div class="group-head">
+          <span>saved this session</span>
+          <span class="meta-pill" id="saved-count">0</span>
+        </div>
+        <ul id="saved-list" class="saved-list">
+          <li class="empty">no cards saved yet</li>
+        </ul>
+      </section>
+    </main>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>

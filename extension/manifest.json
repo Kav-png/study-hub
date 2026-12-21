@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "study hub flashcard bridge",
+  "version": "1.0.0",
+  "description": "Highlight text on any study tab, draft an AI flashcard via Study Hub, and save it straight to your deck.",
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "scripting",
+    "storage",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "open study hub side panel"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}

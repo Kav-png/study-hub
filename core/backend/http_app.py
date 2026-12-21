@@ -148,6 +148,19 @@ class StudyHubHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         print(f"[{self.log_date_time_string()}] {format % args}")
 
+    def _extension_origin(self) -> str | None:
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin.startswith("chrome-extension://"):
+            return origin
+        return None
+
+    def _send_extension_cors_headers(self) -> None:
+        if origin := self._extension_origin():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
         raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         use_gzip = len(raw) > 4096 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
@@ -157,6 +170,7 @@ class StudyHubHandler(BaseHTTPRequestHandler):
         if use_gzip:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
+        self._send_extension_cors_headers()
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -511,6 +525,8 @@ class StudyHubHandler(BaseHTTPRequestHandler):
             mcp_oauth.send_cors_preflight(self)
             return
         self.send_response(HTTPStatus.NO_CONTENT)
+        if path.startswith("/api/"):
+            self._send_extension_cors_headers()
         self.send_header("Content-Length", "0")
         self.end_headers()
 
