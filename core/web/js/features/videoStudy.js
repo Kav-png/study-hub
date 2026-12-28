@@ -5,6 +5,8 @@ import { state } from "../state.js";
 import { api, refreshUsage, exportPrintablePdf } from "../api.js";
 import { escapeHtml, showToast } from "../components/ui.js";
 import { renderMath } from "../math.js";
+import { renderMermaidCardHtml, renderMermaidInContainer } from "../mermaid.js";
+import { renderMiniPlotCardHtml, renderMiniPlotsInContainer } from "../components/miniPlot.js";
 import { renderSidebar } from "./shell.js";
 
 const STUDY_MODES = [
@@ -14,6 +16,7 @@ const STUDY_MODES = [
 ];
 
 const STUDY_NOTE_MODES = [
+  ["learn_mode", "lightbulb", "learn mode", "plain-english guide & math derivations"],
   ...STUDY_MODES,
   ["bullet_notes", "list", "bullet notes", "all paragraphs as concise bullets"],
   ["exam_notes", "clipboard-list", "exam notes", "low-fluff points & what it is"],
@@ -88,6 +91,37 @@ function renderNoteBodyHtml(mode, note, vidId = "") {
                   )
                   .join("")}
               </ul>
+            </div>`
+          )
+          .join("")}
+      </div>`;
+  }
+  if (mode === "learn_mode") {
+    return `
+      ${note.big_picture ? `<div class="learn-big-picture"><span class="exam-note-kicker">big picture:</span> ${formatStudyText(note.big_picture)}</div>` : ""}
+      <div class="learn-lessons-list">
+        ${(note.lessons || [])
+          .map(
+            (ls, idx) => `
+            <div class="learn-lesson-card">
+              <div class="learn-lesson-head">
+                <span class="learn-lesson-num">${idx + 1}</span>
+                <span class="learn-lesson-title">${formatStudyText(ls.bullet || "")}</span>
+              </div>
+              ${ls.plain_english ? `<p class="learn-lesson-text">${formatStudyText(ls.plain_english)}</p>` : ""}
+              ${
+                ls.derivation
+                  ? `<div class="learn-lesson-deriv"><span class="exam-note-kicker">why / derivation:</span> <div class="learn-deriv-body">${formatStudyText(ls.derivation)}</div></div>`
+                  : ""
+              }
+              ${ls.example ? `<div class="learn-lesson-example"><span class="exam-note-kicker">example:</span> ${formatStudyText(ls.example)}</div>` : ""}
+              ${ls.mermaid ? renderMermaidCardHtml({ title: `${ls.bullet || "visual"}`, mermaid: ls.mermaid, caption: "" }) : ""}
+              ${
+                Array.isArray(ls.desmos_exprs) && ls.desmos_exprs.length
+                  ? renderMiniPlotCardHtml({ title: ls.desmos_label || "interactive graph", exprs: ls.desmos_exprs })
+                  : ""
+              }
+              ${ls.memory_hook ? `<div class="learn-lesson-hook">${lucide("lightbulb", 11)} <span>${formatStudyText(ls.memory_hook)}</span></div>` : ""}
             </div>`
           )
           .join("")}
@@ -370,8 +404,19 @@ export function renderStudyToolsMenuHtml({ scope = "unit", targetId, moduleId = 
   }).join("");
 
   const hasNlmLink = Boolean(state.progress?.notebooklm_links?.[`${scope}:${targetId}`]);
+  const pdfItemHtml =
+    scope === "unit"
+      ? `<button type="button" class="ai-menu-item" data-unit-pdf="${escapeHtml(targetId)}" data-ai-menu-close>
+           <span class="ai-menu-ico">${lucide("download", 13)}</span>
+           <div class="ai-menu-copy">
+             <span class="ai-menu-title">download pdf</span>
+             <div class="ai-menu-sub">save this unit for offline reading</div>
+           </div>
+         </button>`
+      : "";
   const nlmItemHtml = `
     <div class="ai-menu-sep"></div>
+    ${pdfItemHtml}
     <button type="button" class="ai-menu-item" data-nlm-export="${escapeHtml(scope)}"
       data-nlm-target="${escapeHtml(targetId)}" data-nlm-mod="${escapeHtml(moduleId)}"
       data-nlm-title="${escapeHtml(scope === "module" ? "whole module" : "unit")}" data-ai-menu-close>
@@ -386,7 +431,7 @@ export function renderStudyToolsMenuHtml({ scope = "unit", targetId, moduleId = 
   return `
     <div class="ai-menu-wrap" data-ai-menu="${escapeHtml(noteKey)}">
       <button type="button" class="btn btn-sm ${scope === "unit" ? "btn-ghost" : ""} ai-menu-trigger ${anyOpen ? "btn-primary" : ""}"
-        aria-haspopup="menu" aria-expanded="false" title="textbook notes, summarise, key points, bullet notes, formulas &amp; notebooklm">
+        aria-haspopup="menu" aria-expanded="false" title="textbook notes, summarise, key points, bullet notes, formulas, pdf &amp; notebooklm">
         ${lucide("layers", 12)} <span>more</span> ${lucide("chevron-down", 11)}
       </button>
       <div class="ai-menu-popover hidden" role="menu">
@@ -448,6 +493,8 @@ export function wireStudyNotesInContainer(container) {
     if (!host) return;
     host.innerHTML = renderStudyNotePanelHtml({ scope, targetId, moduleId });
     renderMath(host);
+    renderMermaidInContainer(host);
+    renderMiniPlotsInContainer(host);
     bindPanelActions(host);
     syncMenuState(scope, targetId);
   }
@@ -564,5 +611,7 @@ export function wireStudyNotesInContainer(container) {
     });
   });
 
+  renderMermaidInContainer(container);
+  renderMiniPlotsInContainer(container);
   bindPanelActions(container);
 }

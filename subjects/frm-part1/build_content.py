@@ -1215,11 +1215,96 @@ def _strip_html(raw: str) -> str:
     return re.sub(r"\s+", " ", _TAG_RE.sub(" ", raw or "")).strip()
 
 
+_KAPLAN_BASE = "https://www.kaplanlearn.com/education/dashboard/index/43ad7da8d481e0992ddedc23d72bfb65"
+KAPLAN_BOOK1_NODES: dict[str, int] = {
+    "1.1": 5832732, "1.2": 5832733, "1.kc": 5832734,
+    "2.1": 5832737, "2.2": 5832738, "2.kc": 5832739,
+    "3.1": 5832742, "3.2": 5832743, "3.kc": 5832744,
+    "4.1": 5832747, "4.2": 5832748, "4.kc": 5832749,
+    "5.1": 5832753, "5.2": 5832754, "5.3": 5832755, "5.kc": 5832756,
+    "6.1": 5832759, "6.2": 5832760, "6.kc": 5832761,
+    "7.1": 5832764, "7.2": 5832765, "7.kc": 5832766,
+    "8.1": 5832769, "8.2": 5832770, "8.kc": 5832771,
+    "9.1": 5832775, "9.2": 5832776, "9.3": 5832777, "9.kc": 5832778,
+    "10.1": 5832781, "10.kc": 5832782,
+    "11.1": 5832785,
+}
+
+
+def _kaplan_url_for(ch_code: str, unit_key: str = "") -> str:
+    """Return exact Kaplanlearn node URL when mapped, otherwise dashboard URL."""
+    code = ch_code.upper()
+    if code.startswith("FRM-"):
+        num = code.split("-", 1)[1]
+        if unit_key == "key-concepts" and f"{num}.kc" in KAPLAN_BOOK1_NODES:
+            return f"{_KAPLAN_BASE}/course/141928356/node/{KAPLAN_BOOK1_NODES[f'{num}.kc']}"
+        m = re.match(r"^module\s+(\d+\.\d+)", unit_key, re.IGNORECASE)
+        if m and m.group(1) in KAPLAN_BOOK1_NODES:
+            return f"{_KAPLAN_BASE}/course/141928356/node/{KAPLAN_BOOK1_NODES[m.group(1)]}"
+        if f"{num}.1" in KAPLAN_BOOK1_NODES:
+            return f"{_KAPLAN_BASE}/course/141928356/node/{KAPLAN_BOOK1_NODES[f'{num}.1']}"
+    return _KAPLAN_BASE
+
+
+_KAPLAN_MOD_RE = re.compile(r"^(module\s+\d+\.\d+)(?:\s+overview)?\s*:", re.IGNORECASE)
+_KAPLAN_KEY_RE = re.compile(r"^(reading\s+\d+\s+key concepts|chapter\s+\d+\s+key|kaplan\s+schweser\s+highlights)", re.IGNORECASE)
+
+
+def _group_kaplan_units(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group chapter note sections into Kaplan-style Module X.Y + Key Concepts units."""
+    if not sections:
+        return []
+    groups: list[dict[str, Any]] = []
+    by_key: dict[str, dict[str, Any]] = {}
+    for sec in sections:
+        title = str(sec.get("title") or "").strip()
+        m = _KAPLAN_MOD_RE.match(title)
+        if m:
+            key = m.group(1).lower()
+            label = title if ":" in title else key
+            if key not in by_key:
+                grp = {"key": key, "title": label, "sections": []}
+                by_key[key] = grp
+                groups.append(grp)
+            by_key[key]["sections"].append(sec)
+        elif _KAPLAN_KEY_RE.match(title):
+            key = "key-concepts"
+            if key not in by_key:
+                grp = {"key": key, "title": title, "sections": []}
+                by_key[key] = grp
+                groups.append(grp)
+            by_key[key]["sections"].append(sec)
+        else:
+            key = f"other-{len(groups)}"
+            grp = {"key": key, "title": title or "notes", "sections": [sec]}
+            groups.append(grp)
+    # Require at least one explicit Kaplan module heading to switch to module-unit layout
+    if not any(_KAPLAN_MOD_RE.match(str(s.get("title") or "")) for s in sections):
+        return []
+    return groups
+
+
 def _chapter_note_sections(code: str, day_part: int = 0) -> list[dict[str, Any]]:
     sections = BOOK1_CHAPTER_NOTES.get(code, [])
     if day_part in (1, 2) and any("part" in s for s in sections):
         return [s for s in sections if s.get("part") == day_part]
     return sections
+
+
+def build_kaplan_module_unit_html(ch: dict[str, Any], group: dict[str, Any], *, is_key_concepts: bool = False) -> str:
+    parts: list[str] = []
+    if not is_key_concepts:
+        parts.append(
+            f"<div class=\"notion-callout callout-info\">"
+            f"<span class=\"callout-icon\" data-icon=\"book-open\"></span>"
+            f"<div class=\"callout-body\">"
+            f"<div class=\"callout-title\">{escape(ch['code'].lower())} · kaplan schwesernotes style summary</div>"
+            f"<p><strong>exam trap to watch:</strong> {escape(ch['trap'])}</p>"
+            f"</div></div>"
+        )
+    for sec in group["sections"]:
+        parts.append(f"<h3>{escape(sec['title'])}</h3>{sec['html']}")
+    return "".join(parts)
 
 
 def build_unit_html(ch: dict[str, Any], *, day_part: int = 0) -> str:
@@ -1241,7 +1326,7 @@ def build_unit_html(ch: dict[str, Any], *, day_part: int = 0) -> str:
     note_sections = _chapter_note_sections(ch["code"], day_part)
     notes_html = ""
     if note_sections:
-        parts = ["<hr />", "<h3>garp benchprep notes</h3>"]
+        parts = ["<hr />", "<h3>key notes &amp; examples</h3>"]
         for sec in note_sections:
             parts.append(f"<h4>{escape(sec['title'])}</h4>{sec['html']}")
         notes_html = "".join(parts)
@@ -1336,7 +1421,38 @@ def build_curriculum() -> dict[str, Any]:
             secs = _chapter_note_sections(ch["code"], day_part)
             return " ".join(f"{s['title']} {_strip_html(s['html'])}" for s in secs)
 
-        if ch["study_days"] == 2 and len(lo_entries) >= 2:
+        kaplan_groups = _group_kaplan_units(BOOK1_CHAPTER_NOTES.get(ch["code"], []))
+        if kaplan_groups:
+            content_groups = [g for g in kaplan_groups if g["key"] != "key-concepts"]
+            units = []
+            lo_idx = 0
+            for g_idx, grp in enumerate(kaplan_groups, start=1):
+                is_kc = grp["key"] == "key-concepts"
+                if is_kc:
+                    unit_los = []
+                else:
+                    # Distribute LOs evenly across the module units
+                    remaining_mods = max(1, len(content_groups) - sum(1 for pg in kaplan_groups[:g_idx - 1] if pg["key"] != "key-concepts"))
+                    take = max(0, (len(lo_entries) - lo_idx + remaining_mods - 1) // remaining_mods)
+                    unit_los = lo_entries[lo_idx:lo_idx + take]
+                    lo_idx += take
+                units.append({
+                    "id": f"{mod_id}-u{g_idx:02d}",
+                    "index": g_idx,
+                    "title": grp["title"],
+                    "is_quiz": False,
+                    "is_exercise": False,
+                    "url": bp["url"],
+                    "kaplan_url": _kaplan_url_for(ch["code"], grp["key"]),
+                    "garp_url": bp["url"],
+                    "lo_items": unit_los,
+                    "headings": [{"title": s["title"]} for s in grp["sections"]],
+                    "search_text": f"{ch['code']} {ch['title']} {grp['title']} " + " ".join(
+                        f"{s['title']} {_strip_html(s['html'])}" for s in grp["sections"]
+                    ),
+                    "html": build_kaplan_module_unit_html(ch, grp, is_key_concepts=is_kc),
+                })
+        elif ch["study_days"] == 2 and len(lo_entries) >= 2:
             split = (len(lo_entries) + 1) // 2
             units = [
                 {
@@ -1346,6 +1462,8 @@ def build_curriculum() -> dict[str, Any]:
                     "is_quiz": False,
                     "is_exercise": False,
                     "url": bp["url"],
+                    "kaplan_url": _kaplan_url_for(ch["code"]),
+                    "garp_url": bp["url"],
                     "lo_items": lo_entries[:split],
                     "headings": _unit_headings(1),
                     "search_text": f"{ch['code']} {ch['title']} day 1 {ch['focus']} {ch['trap']} " + " ".join(x["text"] for x in lo_entries[:split]) + " " + _unit_notes_text(1),
@@ -1358,6 +1476,8 @@ def build_curriculum() -> dict[str, Any]:
                     "is_quiz": False,
                     "is_exercise": False,
                     "url": bp["url"],
+                    "kaplan_url": _kaplan_url_for(ch["code"]),
+                    "garp_url": bp["url"],
                     "lo_items": lo_entries[split:],
                     "headings": _unit_headings(2),
                     "search_text": f"{ch['code']} {ch['title']} day 2 {ch['focus']} {ch['trap']} " + " ".join(x["text"] for x in lo_entries[split:]) + " " + _unit_notes_text(2),
@@ -1373,6 +1493,8 @@ def build_curriculum() -> dict[str, Any]:
                     "is_quiz": False,
                     "is_exercise": False,
                     "url": bp["url"],
+                    "kaplan_url": _kaplan_url_for(ch["code"]),
+                    "garp_url": bp["url"],
                     "lo_items": lo_entries,
                     "headings": _unit_headings(0),
                     "search_text": f"{ch['code']} {ch['title']} {ch['focus']} {ch['trap']} " + " ".join(ch["los"]) + " " + _unit_notes_text(0),
@@ -1519,11 +1641,8 @@ def build_curriculum() -> dict[str, Any]:
 
 def build_study_notes() -> dict[str, Any]:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {
-        "version": 1,
-        "generated_at": now,
-        "paths": [
-            {
+    paths = [
+        {
                 "id": "lp-02",
                 "index": 2,
                 "domain_id": "domain-qa",
@@ -1810,7 +1929,12 @@ def build_study_notes() -> dict[str, Any]:
                     },
                 ],
             },
-        ],
+    ]
+    paths.sort(key=lambda p: p["index"])
+    return {
+        "version": 1,
+        "generated_at": now,
+        "paths": paths,
     }
 
 

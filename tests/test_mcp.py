@@ -204,7 +204,10 @@ class McpAndOAuthTests(unittest.TestCase):
         self.assertFalse(err)
         slugs = [s["slug"] for s in subs["subjects"]]
         self.assertIn("frm-part1", slugs)
-        self.assertIn("dp-750", slugs)
+        self.assertNotIn("dp-750", slugs)
+        err_all, all_subs = self._call_tool("list_subjects", {"include_hidden": True})
+        self.assertFalse(err_all)
+        self.assertIn("dp-750", [s["slug"] for s in all_subs["subjects"]])
         self.assertFalse(frm_ctx.progress_path.exists(), "list_subjects must not create progress.json")
 
         err, sched = self._call_tool("get_schedule_and_deadlines", {"slug": "frm-part1"})
@@ -527,7 +530,8 @@ class McpAndOAuthTests(unittest.TestCase):
         bearer = {"Authorization": f"Bearer {access_token}"}
         err, subs = self._call_tool("list_subjects", headers=bearer)
         self.assertFalse(err)
-        self.assertIn("dp-750", [s["slug"] for s in subs["subjects"]])
+        self.assertIn("frm-part1", [s["slug"] for s in subs["subjects"]])
+        self.assertNotIn("dp-750", [s["slug"] for s in subs["subjects"]])
 
         err_write, write_payload = self._call_tool("create_google_task", {"title": "Blocked"}, headers=bearer)
         self.assertTrue(err_write)

@@ -47,7 +47,8 @@ smoke:
 	  health = json.loads(urllib.request.urlopen(base + '/api/health').read()); \
 	  assert health.get('ok') is True and health.get('env') == 'local', health; \
 	  subs = json.loads(urllib.request.urlopen(base + '/api/subjects').read()); \
-	  assert any(s.get('slug') == 'dp-750' for s in subs.get('subjects', [])), subs; \
+	  slugs = [s.get('slug') for s in subs.get('subjects', [])]; \
+	  assert 'frm-part1' in slugs and 'dp-750' not in slugs, subs; \
 	  statuses = [urllib.request.urlopen(base + p).status for p in ('/', '/dp-750')]; \
 	  assert statuses == [200, 200], statuses; \
 	  print('Smoke OK:', health)"

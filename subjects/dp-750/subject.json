@@ -10,6 +10,7 @@
   "accent": "#0a84ff",
   "hero_gradient": "radial-gradient(circle at 72% 24%, rgba(10, 132, 255, 0.34), rgba(100, 210, 255, 0.12) 38%, rgba(20, 20, 24, 0.96) 76%)",
   "order": 1,
+  "hidden": true,
   "exam_date": "2026-12-12",
   "daily_target": 2,
   "pace_target_sec": 90,

@@ -236,7 +236,9 @@ export function syncReadButtons() {
     const isThis = tts.active && tts.mode === "unit" && tts.scopeId === uid;
     btn.classList.toggle("btn-primary", isThis);
     btn.classList.toggle("btn-ghost", !isThis);
-    btn.innerHTML = `${lucide(isThis ? "square" : "volume-2", 12)} <span>${isThis ? "stop" : "read aloud"}</span>`;
+    btn.setAttribute("title", isThis ? "stop reading aloud" : "read this unit aloud with boxed progression (free browser speech)");
+    btn.setAttribute("aria-label", isThis ? "stop reading aloud" : "read aloud");
+    btn.innerHTML = lucide(isThis ? "square" : "volume-2", 13);
   });
 
   const topicBtn = document.getElementById("readTopicBtn");

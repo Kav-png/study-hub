@@ -419,6 +419,7 @@ def build_unit_mcq_prompts(
     count: int, prior_stems: list[str], concept_stats: dict[str, Any],
     subject: dict[str, Any] | None = None,
     target_points: list[dict[str, Any]] | None = None,
+    difficulty: str = "balanced",
 ) -> tuple[str, str]:
     p = _persona(subject)
     tested = {k.lower() for k in concept_stats}
@@ -427,15 +428,51 @@ def build_unit_mcq_prompts(
     missed = [f"{k} (missed {v.get('wrong', 0)}x — re-test from a fresh angle)" for k, v in concept_stats.items() if int(v.get("wrong", 0)) > 0 and int(v.get("wrong", 0)) >= int(v.get("right", 0))]
     skills = module_linked_skills(curriculum, mod)
     unit_text = extract_unit_text(unit, max_chars=9500)
+    diff_norm = difficulty if difficulty in ("easy", "balanced", "kaplan", "exam-hard") else "balanced"
+
+    if diff_norm == "easy":
+        diff_rules = (
+            "3. EASY RECALL MODE (LEARN BY QUESTIONING):\n"
+            f"   - Set EVERY question's `difficulty` to 'foundation'.\n"
+            "   - Goal: convert the unit's concepts into friendly, direct, easy-to-answer recall questions so the learner actually absorbs the content instead of skimming.\n"
+            "   - NO trick wording, NO multi-step exam traps, NO obscure edge cases.\n"
+            "   - Each stem should be 1 crisp sentence testing one core idea, definition, rule, relationship, or simple example directly from the unit.\n"
+            "   - Each explanation should teach the concept in plain English (1-2 short sentences + a tiny concrete example when helpful)."
+        )
+        mode_instruction = f"Generate {count} EASY recall questions covering the whole unit so the learner can learn by answering."
+    elif diff_norm == "kaplan":
+        diff_rules = (
+            "3. KAPLAN-STYLE EXAM ITEM MODE (STRICT STRUCTURAL BLUEPRINT):\n"
+            "   - Use a realistic mix of three item formats (when generating >= 3 questions, include at least one of each when content fits):\n"
+            "     (a) Conceptual statement evaluation: positive ('Which of the following statements regarding [topic] is correct?') or negative ('Which of the following items is not a component of...' / 'Which of the following statements is incorrect with respect to...'). Keep qualifiers like 'not', 'incorrect', 'correct', 'best describe' in PLAIN regular text (do NOT bold, italicize, or ALL-CAPS them).\n"
+            "     (b) Concept classification: 'In considering [framework], which [category] would best describe an entity with [symptom/control]?'\n"
+            "     (c) Compact mini-case vignette (4-5 sentences, ~80-110 words): introduce named fictional firms with acronyms (e.g., 'Apex Bank, Inc. (ABI)') and concrete dollar figures/facts, ending with 'Based only on the information provided, which of the following...?' Use paired/combo options like 'X and Y' vs. 'X, Y, and Z' where appropriate.\n"
+            "   - Answer choices (A-D): tightly parallel grammar and similar length across all 4 options. Build realistic distractors using: (i) sibling/adjacent term swaps, (ii) near-mirror opposite mechanisms, (iii) overstated absolutes ('eliminates', 'always', 'never'), and (iv) scope-creep combos adding one invalid factor that violates the vignette constraints.\n"
+            "   - Explanation format: write ONE cohesive 4-6 sentence prose paragraph (not bullets) that: (1) states the core rule behind the correct answer, (2) explicitly addresses why every wrong option or distractor term is incorrect, and (3) closes with a parenthetical Learning Objective tag such as '(LO 1.a)' if one is referenced in the unit.\n"
+            "   - Set `difficulty` to 'applied' for classification/statement items and 'exam-hard' for multi-factor vignettes."
+        )
+        mode_instruction = f"Generate {count} distinct Kaplan-style exam questions following the exact blueprint above."
+    elif diff_norm == "exam-hard":
+        diff_rules = (
+            "3. EXAM-HARD MODE:\n"
+            f"   - Set EVERY question's `difficulty` to 'exam-hard'.\n"
+            f"   - Test multi-constraint scenarios, subtle distinctions ({p['distractor_hint']}), and realistic exam traps."
+        )
+        mode_instruction = f"Generate {count} distinct exam-hard questions for this unit."
+    else:
+        diff_rules = (
+            "3. ADAPTIVE DIFFICULTY:\n"
+            f"   - UNTESTED points -> realistic 'applied' {p['short']} scenario.\n"
+            "   - INCORRECT points -> fresh scenario from a different angle targeting the misconception.\n"
+            f"   - DECAYED / MASTERED points -> escalate to 'exam-hard' multi-constraint production scenarios, subtle edge cases ({p['distractor_hint']}), or debugging."
+        )
+        mode_instruction = f"Generate {count} distinct, non-repeating questions for this unit."
 
     sys_p = (
         f"You are an {p['role']} item writer.\nGenerate {count} realistic {p['short']} multiple-choice questions grounded STRICTLY in the provided unit.\n\n"
         "STRICT GENERATION RULES:\n1. NO REPETITION: Never repeat, clone, or thinly rephrase any prior question stem or identical scenario listed below.\n"
         "2. EXACT CHECKLIST ALIGNMENT: If ASSIGNED TARGET CHECKLIST POINTS are listed, write EXACTLY one question for each assigned `point_id`, testing that exact point.\n"
-        "3. ADAPTIVE DIFFICULTY:\n"
-        f"   - UNTESTED points -> realistic 'applied' {p['short']} scenario.\n"
-        "   - INCORRECT points -> fresh scenario from a different angle targeting the misconception.\n"
-        f"   - DECAYED / MASTERED points -> escalate to 'exam-hard' multi-constraint production scenarios, subtle edge cases ({p['distractor_hint']}), or debugging.\n"
+        f"{diff_rules}\n"
         "4. FORMATTING & QUALITY: Exactly 4 plausible choices (A-D) of balanced length. Use backticks (`...`) for SQL/CLI/API code; NEVER wrap SQL or code in LaTeX $...$ or \\(...\\). Clear explanation covering why the right option wins AND why key distractors are wrong.\n\n"
         'Return VALID JSON matching this exact schema:\n{"questions": [{"point_id": "<exact assigned point_id or empty>", "question": "<scenario or technical stem>", "choices": ["<opt A>", "<opt B>", "<opt C>", "<opt D>"], "correct_index": 0, "difficulty": "foundation" | "applied" | "exam-hard", "concept_tag": "<specific concept/subtopic from this unit>", "explanation": "<concise explanation of right answer and distractor traps>"}]}'
     )
@@ -448,7 +485,7 @@ def build_unit_mcq_prompts(
         f"{'' if target_points else _sec('Previously Missed Concepts (RE-TEST FROM FRESH ANGLE)', missed)}"
         f"{_sec('Linked Target Skills', skills[:10])}"
         f"{_sec('FORBIDDEN PRIOR STEMS (DO NOT REPEAT OR REPHRASE)', prior_stems[-40:])}"
-        f"UNIT STUDY CONTENT:\n{unit_text}\n\nGenerate {count} distinct, non-repeating questions for this unit."
+        f"UNIT STUDY CONTENT:\n{unit_text}\n\n{mode_instruction}"
     )
     return sys_p, user_p
 
@@ -674,6 +711,31 @@ def build_study_note_prompts(mode: str, scope: str, title: str, content_text: st
             '"bullets": [{"point": "<concise bullet capturing the core fact, rule, concept, or definition>", '
             '"subpoints": ["<optional short sub-bullet detail or example>"]}]}]}'
         )
+    elif mode == "learn_mode":
+        sys_p = base + (
+            "Act as a patient, crystal-clear tutor walking the learner through EVERY key bullet point, concept, and formula in the source material so they genuinely UNDERSTAND and MEMORIZE it (like a great study guide teacher, not a dense textbook).\n"
+            "STRICT TEACHING RULES:\n"
+            "1. Cover EVERY major bullet/concept in order — do NOT skip important points or lump the whole unit into a vague summary.\n"
+            "2. Explain each bullet in friendly, plain English: what it means in everyday terms, why it matters, and how it connects to the rest of the unit.\n"
+            "3. For EVERY formula or quantitative rule, include a clear step-by-step `derivation` explaining WHY the formula has that structure (intuition + logical/math steps, not just restating symbols). Leave `derivation` empty only for purely qualitative concepts.\n"
+            "4. Give one concrete, intuitive `example` (simple numbers or a crisp real-world scenario) for each concept.\n"
+            "5. End each lesson card with a sticky 1-line `memory_hook` (mnemonic, contrast, or exam-day anchor) to lock it into memory.\n"
+            "6. VISUALS (ONLY WHEN GENUINELY HELPFUL — do NOT force visuals on every card):\n"
+            "   - For flows, hierarchies, processes, comparisons, or relationships, provide optional valid offline `mermaid` code (ONLY `flowchart LR`, `flowchart TD`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, or `erDiagram`; quote labels with parentheses/brackets, no HTML tags inside labels).\n"
+            "   - For plottable curves/lines/distributions/payoffs (e.g., CML, SML, normal PDF, payoff diagram, bond price-yield curve), provide optional `desmos_label` and `desmos_exprs` (1-4 clean Desmos expressions like `y = 0.04 + 0.05*x` or `y = max(x - 100, 0)`).\n"
+            "   - Leave `mermaid` empty and `desmos_exprs` as `[]` when a visual would add no value.\n"
+            "7. Never use em dashes; keep phrasing accurate to official exam definitions.\n"
+            'Return VALID JSON matching this exact schema:\n'
+            '{"big_picture": "<2-3 plain-English sentences explaining what this unit is about and why the pieces fit together>", '
+            '"lessons": [{"bullet": "<exact concept, bullet, or formula name>", '
+            '"plain_english": "<clear plain-English explanation of what it means and why it works>", '
+            '"derivation": "<step-by-step math derivation or logical why-it-must-be-this-way walkthrough with LaTeX, or empty string>", '
+            '"example": "<concrete numerical or real-world example>", '
+            '"memory_hook": "<sticky 1-line rule of thumb or mnemonic>", '
+            '"mermaid": "<optional valid mermaid diagram code or empty string>", '
+            '"desmos_label": "<optional short title for the plot or empty string>", '
+            '"desmos_exprs": ["<optional Desmos equation>"] }]}'
+        )
     else:  # formulas
         sys_p = base + (
             'Return VALID JSON matching this exact schema:\n'
@@ -871,33 +933,5 @@ def build_voice_ask_prompts(
         f"{prior_block}\n"
         f"UNIT CONTENT:\n{unit_content[:16000]}\n\n"
         "Listen to the learner's spoken question (or read their text question if provided) and return the JSON response now."
-    )
-    return sys_p, user_p
-
-
-def build_unit_chunks_prompts(
-    unit_title: str,
-    unit_content: str,
-    subject: dict[str, Any] | None = None,
-) -> tuple[str, str]:
-    p = _persona(subject)
-    sys_p = (
-        f"You are an {p['role']} redesigning a dense study unit into a clean, easy-to-digest full-screen chunked reading session.\n"
-        "In ONE pass:\n"
-        "1. Split the unit into a decent number of well-balanced chunks (typically 2 to 6 chunks depending on length — never tiny 1-line fragments and never walls of text).\n"
-        "2. For each chunk, write clear, well-structured Markdown content preserving ALL key concepts, exact terms, rules, comparisons, and tiny code/SQL/formula examples from the source (no fluff, easy to scan with short paragraphs and bullets).\n"
-        "3. At the end of EACH chunk, include a variable number of EASY comprehension checks scaled to that chunk's length and density:\n"
-        "   - 1 to 3 easy multiple-choice questions (`mcqs`) with 4 clear choices and zero trick wording.\n"
-        "   - 1 to 2 easy fill-in-the-blank questions (`fill_blanks`) where `____` replaces one short key term or phrase (1-3 words).\n"
-        "4. Use crisp LaTeX wrapped in \\(...\\) inline and $$...$$ display for any math, and backticks for code/keywords.\n"
-        'Return VALID JSON matching this exact schema:\n'
-        '{"chunks": [{"title": "<short 3-7 word title>", "content_md": "<clear markdown teaching content for this chunk>", '
-        '"mcqs": [{"question": "...", "choices": ["...", "...", "...", "..."], "correct_index": 0, "explanation": "<1 short sentence>"}], '
-        '"fill_blanks": [{"prompt": "<sentence with ____>", "answer": "<1-3 words>", "acceptable": ["<optional synonym>"], "hint": "<short 3-5 word hint>", "explanation": "<1 short sentence>"}]}]}'
-    )
-    user_p = (
-        f"Unit: {unit_title}\n\n"
-        f"FULL UNIT CONTENT:\n{unit_content[:18000]}\n\n"
-        "Split this unit into balanced chunks with clear content and variable easy MCQs + easy fill-in-the-blanks per chunk. Return valid JSON only."
     )
     return sys_p, user_p

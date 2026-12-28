@@ -13,7 +13,7 @@ from core.backend.config import ApiError, get_model_cost_info, load_config, requ
 from core.backend.gemini import call_gemini_api, call_gemini_json, call_gemini_tts, load_conversations, upsert_conversation
 from core.backend.progress import _record_assessment_in_place, _s, compute_bullet_retention, load_progress, parse_feedback_payload, update_progress
 from core.backend.prompts import (
-    _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts, build_unit_chunks_prompts,
+    _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts,
     build_explain_prompts, build_flashcard_draft_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
@@ -550,17 +550,22 @@ def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     module_id, unit_id = _s(body, "module_id"), _s(body, "unit_id")
     mode = m if (m := _s(body, "mode", "replace").lower()) in ("replace", "append") else "replace"
     focus = f if (f := _s(body, "focus", "auto").lower()) in ("auto", "untested", "incorrect", "decayed") else "auto"
+    difficulty = d if (d := _s(body, "difficulty", "balanced").lower()) in ("easy", "balanced", "kaplan", "exam-hard") else "balanced"
     mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
 
     checklist, prog_now = _generate_and_save_unit_checklist(ctx, api_key, mod, unit, force=False)
     pts = [{**pt, "unit_id": unit_id, "unit_index": unit.get("index"), "unit_title": unit.get("title")} for pt in (checklist.get("points") or [])]
 
+    max_batch = 20 if difficulty == "easy" else 12
     raw_count = body.get("count")
-    if str(raw_count or "").lower() == "all":
-        remaining = sum(1 for pt in pts if pt.get("status") in ("untested", "incorrect"))
-        count = max(2, min(12, remaining if remaining > 0 else len(pts)))
+    if str(raw_count or "").lower() in ("all", "entire"):
+        if difficulty == "easy":
+            count = max(2, min(max_batch, len(pts) or 8))
+        else:
+            remaining = sum(1 for pt in pts if pt.get("status") in ("untested", "incorrect"))
+            count = max(2, min(max_batch, remaining if remaining > 0 else len(pts)))
     else:
-        count = max(1, min(12, int(raw_count or 5)))
+        count = max(1, min(max_batch, int(raw_count or 5)))
 
     target_points = select_priority_points(pts, count, focus=focus)
     uq_snap = dict((prog_now.get("unit_quizzes") or {}).get(unit_id) or {})
@@ -570,6 +575,7 @@ def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     sys_p, user_p = build_unit_mcq_prompts(
         ctx.curriculum, mod, unit, len(target_points), prior,
         dict(uq_snap.get("concept_stats") or {}), ctx.manifest, target_points=target_points,
+        difficulty=difficulty,
     )
     if user_src := _gather_user_sources_text(prog_now, mod["id"], max_chars=8000):
         user_p += f"\n\nLearner Uploaded/Pasted Notes (incorporate into realistic applied questions):\n{user_src}"
@@ -591,7 +597,7 @@ def handle_generate_unit_mcqs(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             retired.extend(s for old_q in active if (s := _s(old_q, "question")) and s not in retired)
         hist = [{
             "id": batch_id, "type": "generated", "ts": ts, "model": model, "count": len(new_qs), "mode": mode, "focus": focus,
-            "difficulties": diff_counts, "skipped_duplicates": skipped, "concepts": list(dict.fromkeys(q["concept_tag"] for q in new_qs))[:6],
+            "difficulty": difficulty, "difficulties": diff_counts, "skipped_duplicates": skipped, "concepts": list(dict.fromkeys(q["concept_tag"] for q in new_qs))[:6],
         }, *(uq.get("history") or [])][:40]
         uq.update({"active_questions": (new_qs if mode == "replace" else active + new_qs)[-30:], "retired_stems": retired[-120:], "concept_stats": dict(uq.get("concept_stats") or {}), "history": hist})
         p["unit_quizzes"][unit_id] = uq
@@ -864,23 +870,23 @@ def _normalize_bullet_sections(raw_sections: Any) -> list[dict[str, Any]]:
 def handle_study_note(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     api_key, _ = require_api_key()
     scope = "module" if _s(body, "scope", "unit").lower() == "module" else "unit"
-    mode = m if (m := _s(body, "mode", "summary").lower()) in ("summary", "key_points", "formulas", "exam_notes", "bullet_notes") else "summary"
+    mode = m if (m := _s(body, "mode", "summary").lower()) in ("summary", "key_points", "formulas", "exam_notes", "bullet_notes", "learn_mode") else "summary"
     target_id = _s(body, "target_id")
     module_id = _s(body, "module_id") or (target_id if scope == "module" else "")
-    preserve_paragraphs = mode == "bullet_notes"
+    preserve_paragraphs = mode in ("bullet_notes", "learn_mode")
 
     if scope == "unit":
         mod, unit = require_unit(ctx.curriculum, module_id, target_id)
         title = f"{mod['title']} · unit {unit['index']}: {unit['title']}"
-        unit_limit = 32000 if mode == "bullet_notes" else (22000 if mode == "exam_notes" else 13000)
+        unit_limit = 32000 if mode in ("bullet_notes", "learn_mode") else (22000 if mode == "exam_notes" else 13000)
         source_text = _collect_unit_source_text(unit, limit=unit_limit, preserve_paragraphs=preserve_paragraphs)
         item_id = mod["id"]
     else:
         _, mod = require_item(ctx.curriculum, target_id or module_id)
         target_id = mod["id"]
         title = mod["title"]
-        max_chars = 36000 if mode == "bullet_notes" else (24000 if mode == "exam_notes" else 16000)
-        per_unit = 6000 if mode == "bullet_notes" else (3600 if mode == "exam_notes" else 2600)
+        max_chars = 36000 if mode in ("bullet_notes", "learn_mode") else (24000 if mode == "exam_notes" else 16000)
+        per_unit = 6000 if mode in ("bullet_notes", "learn_mode") else (3600 if mode == "exam_notes" else 2600)
         chunks = [f"### Unit {u['index']}: {u['title']}\n{_collect_unit_source_text(u, limit=per_unit, preserve_paragraphs=preserve_paragraphs)}" for u in (mod.get("units") or [])]
         source_text = "\n\n".join(chunks)[:max_chars]
         if not source_text.strip():
@@ -918,6 +924,22 @@ def handle_study_note(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
         ]
     elif mode == "bullet_notes":
         entry["sections"] = _normalize_bullet_sections(parsed.get("sections"))
+    elif mode == "learn_mode":
+        entry["big_picture"] = _s(parsed, "big_picture")
+        entry["lessons"] = [
+            {
+                "bullet": b,
+                "plain_english": _s(it, "plain_english"),
+                "derivation": _s(it, "derivation"),
+                "example": _s(it, "example"),
+                "memory_hook": _s(it, "memory_hook"),
+                "mermaid": _s(it, "mermaid"),
+                "desmos_label": _s(it, "desmos_label"),
+                "desmos_exprs": clean_str_list(it.get("desmos_exprs"))[:6],
+            }
+            for it in (parsed.get("lessons") or [])
+            if isinstance(it, dict) and (b := _s(it, "bullet"))
+        ]
     else:
         entry["items"] = [
             {"name": n, "formula": _s(it, "formula"), "meaning": _s(it, "meaning"), "memory_hook": _s(it, "memory_hook")}
@@ -1233,80 +1255,6 @@ def handle_ai_flashcard(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
             "model": model,
             "cost_tier": info["cost_tier"],
         }
-    }
-
-
-def handle_unit_chunks(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
-    api_key, _ = require_api_key()
-    module_id, unit_id = _s(body, "module_id"), _s(body, "unit_id")
-    mod, unit = require_unit(ctx.curriculum, module_id, unit_id)
-    unit_text = strip_html_tags(unit.get("html") or "")
-    if not unit_text and unit.get("sections"):
-        unit_text = "\n\n".join(
-            f"### {sec.get('title', '')}\n{strip_html_tags(sec.get('html') or '')}"
-            for sec in unit["sections"]
-        )
-    if len(unit_text.strip()) < 40:
-        raise ApiError(HTTPStatus.BAD_REQUEST, "this unit does not have enough text content to chunk.")
-    sys_p, user_p = build_unit_chunks_prompts(unit.get("title") or "unit", unit_text, ctx.manifest)
-    parsed, model = _ask_json(
-        api_key, sys_p, user_p, action="unit_chunks", subject=ctx.slug,
-        item_id=mod["id"], item_title=f"{unit.get('title', 'unit')} · chunked"[:120],
-        temp=0.3, err="failed to split unit into chunks",
-    )
-    raw_chunks = parsed.get("chunks") if isinstance(parsed.get("chunks"), list) else []
-    chunks: list[dict[str, Any]] = []
-    for idx, rc in enumerate(raw_chunks[:8]):
-        if not isinstance(rc, dict):
-            continue
-        content_md = _s(rc, "content_md")
-        if not content_md:
-            continue
-        mcqs: list[dict[str, Any]] = []
-        for rm in (rc.get("mcqs") if isinstance(rc.get("mcqs"), list) else [])[:4]:
-            if not isinstance(rm, dict):
-                continue
-            choices = clean_str_list(rm.get("choices"))[:4]
-            if _s(rm, "question") and len(choices) >= 3:
-                ci = int(rm.get("correct_index") or 0)
-                mcqs.append({
-                    "question": _s(rm, "question"),
-                    "choices": choices,
-                    "correct_index": ci if 0 <= ci < len(choices) else 0,
-                    "explanation": _s(rm, "explanation"),
-                })
-        fill_blanks: list[dict[str, Any]] = []
-        for rf in (rc.get("fill_blanks") if isinstance(rc.get("fill_blanks"), list) else [])[:4]:
-            if not isinstance(rf, dict):
-                continue
-            fp, fa = _s(rf, "prompt"), _s(rf, "answer")
-            if fp and fa:
-                acc = clean_str_list(rf.get("acceptable"))
-                if fa not in acc:
-                    acc.insert(0, fa)
-                fill_blanks.append({
-                    "prompt": fp,
-                    "answer": fa,
-                    "acceptable": acc[:8],
-                    "hint": _s(rf, "hint"),
-                    "explanation": _s(rf, "explanation"),
-                })
-        chunks.append({
-            "index": idx,
-            "title": _s(rc, "title") or f"part {idx + 1}",
-            "content_md": content_md,
-            "mcqs": mcqs,
-            "fill_blanks": fill_blanks,
-        })
-    if not chunks:
-        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned no chunks — try again.")
-    info = get_model_cost_info(model)
-    return {
-        "unit_id": unit_id,
-        "unit_title": unit.get("title") or "unit",
-        "chunks": chunks,
-        "model": model,
-        "cost_tier": info["cost_tier"],
     }
 
 

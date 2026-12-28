@@ -84,8 +84,6 @@ SUBJECT_POST_ROUTES: dict[str, SubjectBodyHandler] = {
     "/gemini/voice-ask": ai_flows.handle_voice_ask,
     "/gemini/tts": ai_flows.handle_tts,
     "/gemini/flashcard": ai_flows.handle_ai_flashcard,
-    "/gemini/chunk-check": ai_flows.handle_unit_chunks,
-    "/gemini/unit-chunks": ai_flows.handle_unit_chunks,
     "/gemini/grade-proof": ai_flows.handle_grade_proof,
     "/gemini/explain": ai_flows.handle_explain,
 }
@@ -392,7 +390,8 @@ class StudyHubHandler(BaseHTTPRequestHandler):
 
         # Global APIs
         if path == "/api/subjects":
-            return self._run_api(lambda: {"subjects": self.registry.list_summaries()})
+            include_hidden = qs.get("include_hidden", ["0"])[0].lower() in ("1", "true")
+            return self._run_api(lambda: {"subjects": self.registry.list_summaries(include_hidden=include_hidden)})
         if path == "/api/config":
             def _cfg_payload() -> dict[str, Any]:
                 info = public_config_info(

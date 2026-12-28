@@ -244,12 +244,22 @@ export function renderUnitQuizHtml(mod, unit) {
 
             <div class="unit-quiz-controls">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <select class="text-input raw-case" style="width:auto;padding:4px 8px;font-size:12px;" data-uq-diff="${uid}" title="question difficulty">
+                  ${[
+                    ["easy", "easy recall (learn)"],
+                    ["kaplan", "kaplan-style"],
+                    ["balanced", "balanced (applied)"],
+                    ["exam-hard", "exam-hard"],
+                  ]
+                    .map(([v, l]) => `<option value="${v}" ${state.unitQuizDifficulty === v ? "selected" : ""}>${l}</option>`)
+                    .join("")}
+                </select>
                 <select class="text-input raw-case" style="width:auto;padding:4px 8px;font-size:12px;" data-uq-count="${uid}" title="questions per batch">
                   ${[
                     ["3", "3 questions"],
                     ["5", "5 questions"],
                     ["8", "8 questions"],
-                    ["all", "all left (up to 12)"],
+                    ["all", state.unitQuizDifficulty === "easy" ? "entire unit (up to 20)" : "all left (up to 12)"],
                   ]
                     .map(([v, l]) => `<option value="${v}" ${String(state.unitQuizCount) === v ? "selected" : ""}>${l}</option>`)
                     .join("")}
@@ -342,7 +352,8 @@ export function renderUnitQuizHtml(mod, unit) {
                         const ts = (h.ts || "").replace("T", " ").replace("Z", "").slice(0, 16);
                         if (h.type === "generated") {
                           const diffs = Object.entries(h.difficulties || {}).map(([k, v]) => `${v} ${k}`).join(", ");
-                          return `<div class="unit-history-item"><span>${lucide("sparkles", 11)} generated <strong>${h.count} questions</strong> (${escapeHtml(diffs || "applied")}) · <code>${escapeHtml(h.model || "")}</code></span><span class="weight-tag">${escapeHtml(ts)}</span></div>`;
+                          const modeTag = h.difficulty === "easy" ? "easy recall · " : h.difficulty === "kaplan" ? "kaplan-style · " : "";
+                          return `<div class="unit-history-item"><span>${lucide("sparkles", 11)} generated <strong>${h.count} questions</strong> (${escapeHtml(modeTag + (diffs || "applied"))}) · <code>${escapeHtml(h.model || "")}</code></span><span class="weight-tag">${escapeHtml(ts)}</span></div>`;
                         }
                         const deltaTxt = h.pace_delta ? ` (${h.pace_delta > 0 ? "+" : ""}${h.pace_delta} pace)` : "";
                         return `<div class="unit-history-item"><span>${lucide("trophy", 11)} scored ${scorePillHtml(h.score)} · accuracy ${h.correct}/${h.total} (${h.accuracy_score}%) · avg ${h.avg_sec}s/q${escapeHtml(deltaTxt)}</span><span class="weight-tag">${escapeHtml(ts)}</span></div>`;
@@ -438,6 +449,13 @@ function wireSingleUnitQuiz(host, mod, unit, { onChecklistUpdated } = {}) {
     });
   });
 
+  host.querySelector(`[data-uq-diff="${uid}"]`)?.addEventListener("change", (e) => {
+    state.unitQuizDifficulty = e.target.value || "balanced";
+    if (state.unitQuizDifficulty === "easy") {
+      state.unitQuizCount = "all";
+    }
+    refresh();
+  });
   host.querySelector(`[data-uq-count="${uid}"]`)?.addEventListener("change", (e) => {
     state.unitQuizCount = e.target.value === "all" ? "all" : Number(e.target.value) || 5;
   });
@@ -470,7 +488,7 @@ function wireSingleUnitQuiz(host, mod, unit, { onChecklistUpdated } = {}) {
     refresh();
   });
 
-  host.querySelector(`[data-uq-gen="${uid}"]`)?.addEventListener("click", async () => {
+  const runGenerate = async ({ difficulty = state.unitQuizDifficulty, count = state.unitQuizCount, mode = state.unitQuizMode, focus = state.unitQuizFocus } = {}) => {
     if (state.busyUnitGen.has(uid)) return;
     state.busyUnitGen.add(uid);
     state.unitQuizOpen.add(uid);
@@ -481,28 +499,46 @@ function wireSingleUnitQuiz(host, mod, unit, { onChecklistUpdated } = {}) {
         body: JSON.stringify({
           module_id: mod.id,
           unit_id: uid,
-          count: state.unitQuizCount,
-          mode: state.unitQuizMode,
-          focus: state.unitQuizFocus,
+          count,
+          mode,
+          focus,
+          difficulty,
         }),
       });
       state.progress = res.progress;
       resetLocalState();
       stopUnitTimer(uid, true);
-      if (state.unitQuizTimed) {
+      if (state.unitQuizTimed && difficulty !== "easy") {
         const qs = res.unit_quiz?.active_questions || [];
         startUnitTimer(uid, Math.max(1, qs.length) * state.unitQuizTargetSec);
       }
       refreshUsage(renderSidebar);
       syncParent();
-      showToast(`generated ${res.added.length} unit questions${res.skipped_duplicates ? ` (${res.skipped_duplicates} dupes filtered)` : ""}`);
+      const label = difficulty === "easy" ? "easy recall questions" : difficulty === "kaplan" ? "kaplan-style questions" : "unit questions";
+      showToast(`generated ${res.added.length} ${label}${res.skipped_duplicates ? ` (${res.skipped_duplicates} dupes filtered)` : ""}`);
     } catch (err) {
       showToast(err.message);
     } finally {
       state.busyUnitGen.delete(uid);
       refresh();
     }
-  });
+  };
+
+  host.querySelector(`[data-uq-gen="${uid}"]`)?.addEventListener("click", () => runGenerate());
+
+  const unitSection = host.closest(".unit-section");
+  const easyBtn = unitSection?.querySelector(`[data-unit-easy-qs="${CSS.escape(uid)}"]`);
+  if (easyBtn && !easyBtn.dataset.easyBound) {
+    easyBtn.dataset.easyBound = "1";
+    easyBtn.addEventListener("click", () => {
+      state.unitQuizDifficulty = "easy";
+      state.unitQuizCount = "all";
+      state.unitQuizMode = "replace";
+      state.unitQuizOpen.add(uid);
+      host.scrollIntoView({ behavior: "smooth", block: "start" });
+      runGenerate({ difficulty: "easy", count: "all", mode: "replace", focus: "auto" });
+    });
+  }
 
   host.querySelectorAll(`[data-uq-pick][data-uq-uid="${uid}"]`).forEach((btn) => {
     btn.addEventListener("click", () => {

@@ -52,6 +52,7 @@ export const state = {
   pendingNewFc: null,
   unitQuizOpen: new Set(),
   unitQuizCount: 5,
+  unitQuizDifficulty: "balanced",
   unitQuizMode: "replace",
   unitQuizFocus: "auto",
   unitQuizTimed: true,

@@ -118,11 +118,12 @@ class PlannerAndCockpitTests(unittest.TestCase):
 
     def test_multiday_and_weekend_review_planner(self) -> None:
         ctx = self._registry.get("frm-part1")
-        # Two-day module scales down to 1 slot once unit 1 is read
+        # Two-day module scales down to 1 slot once only 1 unit remains unread
         two_day_mod = next(m for m in ctx.curriculum["modules"] if m.get("study_days") == 2)
         rem_full = planner.remaining_modules({"modules": [two_day_mod]}, {})
         self.assertEqual(rem_full[0]["slots"], 2)
-        rem_half = planner.remaining_modules({"modules": [two_day_mod]}, {two_day_mod["units"][0]["id"]: True})
+        almost_done = {u["id"]: True for u in two_day_mod["units"][:-1]}
+        rem_half = planner.remaining_modules({"modules": [two_day_mod]}, almost_done)
         self.assertEqual(rem_half[0]["slots"], 1)
 
         # Build plan over 2 weeks starting Tuesday Dec 15, 2026 with Sat/Sun review weekdays
@@ -596,6 +597,59 @@ class PlannerAndCockpitTests(unittest.TestCase):
             tts_res = ai_flows.handle_tts(ctx, {"text": "Hello learner", "model": "gemini-2.5-flash-preview-tts", "voice": "Kore"})
             self.assertEqual(tts_res["mime_type"], "audio/wav")
             self.assertEqual(tts_res["voice"], "Kore")
+
+    def test_unit_mcq_easy_and_kaplan_prompt_modes(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        mod = ctx.curriculum["modules"][0]
+        unit = mod["units"][0]
+
+        easy_sys, easy_user = prompts.build_unit_mcq_prompts(
+            ctx.curriculum, mod, unit, 5, [], {}, ctx.manifest, difficulty="easy"
+        )
+        self.assertIn("EASY RECALL MODE", easy_sys)
+        self.assertIn("EASY recall questions", easy_user)
+
+        kap_sys, kap_user = prompts.build_unit_mcq_prompts(
+            ctx.curriculum, mod, unit, 5, [], {}, ctx.manifest, difficulty="kaplan"
+        )
+        self.assertIn("KAPLAN-STYLE EXAM ITEM MODE", kap_sys)
+        self.assertIn("Based only on the information provided", kap_sys)
+        self.assertIn("Kaplan-style", kap_user)
+
+    def test_learn_mode_study_note_prompt_and_handler(self) -> None:
+        ctx = self._registry.get("frm-part1")
+        mod = ctx.curriculum["modules"][0]
+        unit = mod["units"][0]
+        sys_p, _ = prompts.build_study_note_prompts("learn_mode", "unit", unit["title"], "Sample bullets", ctx.manifest)
+        self.assertIn("plain English", sys_p)
+        self.assertIn("derivation", sys_p)
+        self.assertIn("memory_hook", sys_p)
+
+        fake_resp = {
+            "big_picture": "Risk is about unexpected loss variability.",
+            "lessons": [
+                {
+                    "bullet": "Expected Loss",
+                    "plain_english": "Average loss you can budget for in normal times.",
+                    "derivation": "$$\\text{EL} = \\text{PD} \\times \\text{EAD} \\times \\text{LGD}$$",
+                    "example": "PD 2%, EAD 100, LGD 50% -> EL = 1.",
+                    "memory_hook": "EL = expected cost, UL = economic capital.",
+                    "mermaid": "flowchart LR\n  PD --> EL",
+                    "desmos_label": "SML line",
+                    "desmos_exprs": ["y = 0.04 + 0.05*x"],
+                }
+            ],
+        }
+        with patch.object(ai_flows, "require_api_key", return_value=("test-key", "env")), \
+             patch.object(ai_flows, "call_gemini_json", return_value=fake_resp):
+            res = ai_flows.handle_study_note(
+                ctx, {"scope": "unit", "target_id": unit["id"], "module_id": mod["id"], "mode": "learn_mode"}
+            )
+            self.assertEqual(res["note"]["mode"], "learn_mode")
+            self.assertEqual(len(res["note"]["lessons"]), 1)
+            self.assertEqual(res["note"]["lessons"][0]["bullet"], "Expected Loss")
+            self.assertIn("flowchart LR", res["note"]["lessons"][0]["mermaid"])
+            self.assertEqual(res["note"]["lessons"][0]["desmos_exprs"], ["y = 0.04 + 0.05*x"])
 
 
 if __name__ == "__main__":

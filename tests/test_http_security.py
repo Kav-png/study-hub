@@ -114,6 +114,15 @@ class HttpSecurityTests(unittest.TestCase):
             st, _, _ = self._request("GET", route)
             self.assertEqual(st, 200, f"Expected 200 for {route}, got {st}")
 
+        _, _, raw_subs = self._request("GET", "/api/subjects")
+        sub_slugs = [s["slug"] for s in json.loads(raw_subs)["subjects"]]
+        self.assertNotIn("dp-750", sub_slugs)
+        self.assertIn("frm-part1", sub_slugs)
+
+        _, _, raw_all_subs = self._request("GET", "/api/subjects?include_hidden=1")
+        all_sub_slugs = [s["slug"] for s in json.loads(raw_all_subs)["subjects"]]
+        self.assertIn("dp-750", all_sub_slugs)
+
     def test_path_traversal_blocked(self) -> None:
         for evil in ("/core/../../server.py", "/launcher/../README.md", "/dp-750/images/../../../etc/passwd"):
             st, _, _ = self._request("GET", evil)

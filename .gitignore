@@ -12,6 +12,7 @@ subjects/*/data/progress.json
 local-data/
 subjects/*/images/
 subjects/*/media/
+subjects/*/extracts/
 
 # Caches, test artifacts & OS noise
 __pycache__/

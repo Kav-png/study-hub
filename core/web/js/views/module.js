@@ -10,7 +10,6 @@ import { appHooks, navigate, renderSidebar } from "../features/shell.js";
 import { renderQuickLearnSheetHtml, wireQuickLearnInContainer } from "../features/quickLearn.js";
 import { renderUnitQuizHtml, wireAllUnitQuizzes } from "../features/unitQuiz.js";
 import { renderUnitChallengeBarHtml, wireUnitChallenges } from "../features/unitChallenge.js";
-import { renderChunkToggleBtnHtml, wireChunkReaders } from "../features/chunkReader.js";
 import { renderModuleChecklistHtml, wireModuleChecklist } from "../features/moduleChecklist.js";
 import { applyModuleTextHighlights, openHighlightsModal } from "../features/highlights.js";
 import { renderAssessmentStudioHtml, wireAssessmentStudio, wireNotesAutosave } from "../features/studio.js";
@@ -279,10 +278,23 @@ export function renderModulePage(modId) {
                   const uHlCount = modHighlights.filter((h) => h.unit_id === u.id).length;
                   return `<button type="button" class="btn btn-sm btn-ghost ${uHlCount ? "" : "hidden"}" data-unit-hl-btn="${u.id}" title="view highlighted text &amp; context blocks in this unit">${lucide("bookmark", 11)} <span>${uHlCount} ${uHlCount === 1 ? "highlight" : "highlights"}</span></button>`;
                 })()}
-                <button type="button" class="btn btn-sm btn-ghost" data-tts-unit="${u.id}" title="read this unit aloud with boxed progression (free browser speech)">
-                  ${lucide("volume-2", 12)} <span>read aloud</span>
+                <button type="button" class="btn btn-sm btn-ghost icon-btn-sm" data-tts-unit="${u.id}" title="read this unit aloud with boxed progression (free browser speech)" aria-label="read aloud">
+                  ${lucide("volume-2", 13)}
                 </button>
-                ${isContent ? renderChunkToggleBtnHtml(u.id) : ""}
+                ${
+                  isContent
+                    ? `<button type="button" class="btn btn-sm btn-ghost ${state.studyNoteOpen?.[`unit:${u.id}`] === "learn_mode" ? "btn-primary" : ""}" data-sn-mode="learn_mode" data-sn-scope="unit" data-sn-target="${u.id}" data-sn-mod="${mod.id}" title="tutor walkthrough: explains every bullet in plain english with math derivations, examples & memory hooks">
+                        ${lucide("lightbulb", 12)} <span>learn</span>
+                      </button>`
+                    : ""
+                }
+                ${
+                  isContent
+                    ? `<button type="button" class="btn btn-sm btn-ghost" data-unit-easy-qs="${u.id}" title="convert this entire unit into easy recall questions (up to 20) so you can learn by answering">
+                        ${lucide("list-checks", 12)} <span>easy qs</span>
+                      </button>`
+                    : ""
+                }
                 ${
                   isContent
                     ? `<button type="button" class="btn btn-sm btn-ghost" data-ql-trigger="unit" data-ql-id="${u.id}" data-ql-mod="${mod.id}" title="generate or view quick learn summary for this unit">
@@ -291,10 +303,13 @@ export function renderModulePage(modId) {
                     : ""
                 }
                 ${!u.is_quiz ? renderStudyToolsMenuHtml({ scope: "unit", targetId: u.id, moduleId: mod.id, includeTextbook: isContent }) : ""}
-                <button type="button" class="btn btn-sm btn-ghost" data-unit-pdf="${u.id}" title="save this unit as pdf for offline reading">
-                  ${lucide("download", 12)} <span>pdf</span>
-                </button>
-                ${u.url ? `<a href="${u.url}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">source ${lucide("external-link", 11)}</a>` : ""}
+                ${
+                  u.kaplan_url || u.garp_url
+                    ? `${u.kaplan_url ? `<a href="${escapeHtml(u.kaplan_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost" title="open on kaplanlearn">kaplan ${lucide("external-link", 11)}</a>` : ""}${u.garp_url ? `<a href="${escapeHtml(u.garp_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost" title="open on garp learning">garp ${lucide("external-link", 11)}</a>` : ""}`
+                    : u.url
+                    ? `<a href="${u.url}" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">source ${lucide("external-link", 11)}</a>`
+                    : ""
+                }
               </div>
             </div>
             ${isContent ? renderUnitChallengeBarHtml(u) : ""}
@@ -554,7 +569,6 @@ export function renderModulePage(modId) {
   });
   wireAllUnitQuizzes(page, mod, { onChecklistUpdated: refreshChecklistHost });
   wireUnitChallenges(page);
-  wireChunkReaders(page);
   wireMarkdownInteractions(page);
   wireNotesAutosave(mod.id);
   wireAssessmentStudio(mod.id, mod);

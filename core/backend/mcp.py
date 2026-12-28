@@ -64,9 +64,12 @@ def _subject_summary_readonly(ctx: SubjectContext) -> dict[str, Any]:
     }
 
 
-def _tool_list_subjects(registry: Any, _args: dict[str, Any], _headers: Any) -> dict[str, Any]:
+def _tool_list_subjects(registry: Any, args: dict[str, Any], _headers: Any) -> dict[str, Any]:
+    include_hidden = bool(args.get("include_hidden"))
     subjects = []
     for ctx in registry.list_contexts():
+        if not include_hidden and ctx.manifest.get("hidden"):
+            continue
         s = _subject_summary_readonly(ctx)
         subjects.append({
             "slug": s["slug"],
@@ -737,9 +740,15 @@ def _tool_delete_google_task(_registry: Any, args: dict[str, Any], headers: Any)
 _TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "list_subjects",
-        "description": "List all Study Hub subjects/workspaces with exam dates, daily pace targets, readiness scores, and unit completion counts (read-only).",
+        "description": "List active Study Hub subjects/workspaces with exam dates, daily pace targets, readiness scores, and unit completion counts (read-only).",
         "scope": "mcp:read",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_hidden": {"type": "boolean", "description": "Include hidden/archived workspaces."},
+            },
+            "additionalProperties": False,
+        },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         "handler": _tool_list_subjects,
     },
@@ -1025,6 +1034,8 @@ def _list_resources(registry: Any) -> list[dict[str, Any]]:
         }
     ]
     for ctx in registry.list_contexts():
+        if ctx.manifest.get("hidden"):
+            continue
         label = str(ctx.manifest.get("short_name") or ctx.slug)
         items.extend([
             {

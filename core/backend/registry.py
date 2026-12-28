@@ -88,6 +88,7 @@ def _normalize_manifest(slug: str, raw: dict[str, Any]) -> dict[str, Any]:
         "pace_target_sec": int(raw.get("pace_target_sec") or 90),
         "example_label": str(raw.get("example_label") or f"in {short}").strip(),
         "order": int(raw.get("order") or 50),
+        "hidden": bool(raw.get("hidden", False)),
         "ai_persona": dict(raw.get("ai_persona") or {}),
         "concept_hubs": list(raw.get("concept_hubs") or []),
         "links": list(raw.get("links") or []),
@@ -410,8 +411,12 @@ class SubjectRegistry:
     def list_contexts(self) -> list[SubjectContext]:
         return sorted(self._subjects.values(), key=lambda c: (int(c.manifest.get("order", 50)), c.slug))
 
-    def list_summaries(self) -> list[dict[str, Any]]:
-        return [summarize_subject(c) for c in self.list_contexts()]
+    def list_summaries(self, include_hidden: bool = False) -> list[dict[str, Any]]:
+        return [
+            summarize_subject(c)
+            for c in self.list_contexts()
+            if include_hidden or not c.manifest.get("hidden")
+        ]
 
     def get(self, slug: str) -> SubjectContext | None:
         return self._subjects.get(slug)
