@@ -17,7 +17,7 @@ PROGRESS_DICT_KEYS = (
     "read_units", "checked_skills", "notes", "draft_answers", "assessments", "chats",
     "flashcard_status", "custom_flashcards", "custom_mcqs", "mcq_keys", "unit_quizzes", "unit_checklists", "checklist_quizzes",
     "unit_challenges", "quick_learns", "textbooks", "video_notes", "study_notes", "mindmaps", "text_highlights", "study_plan", "notebooklm_links",
-    "source_materials", "voice_reflections", "voice_asks",
+    "source_materials", "voice_reflections", "voice_asks", "recap_scores",
 )
 _RECALL_RULES = {"reread": (0.78, 1.18, 1.04), "flashcard": (1.0, 1.32, 1.06), "unit_quiz": (1.0, 1.45, 1.08)}
 
@@ -1366,3 +1366,103 @@ def handle_unit_challenge_save(ctx: Any, body: dict[str, Any]) -> dict[str, Any]
 
     prog, result = update_progress(ctx.progress_path, mutate)
     return {**result, "progress": prog}
+
+
+def handle_recap_submit(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    raw_results = body.get("results")
+    if not isinstance(raw_results, list) or not raw_results:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "results list is required")
+
+    by_topic: dict[str, list[dict[str, Any]]] = {}
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
+        tid = str(item.get("topic_id") or "").strip()
+        if not tid:
+            continue
+        by_topic.setdefault(tid, []).append({
+            "bullet": str(item.get("bullet") or "").strip()[:200],
+            "angle": str(item.get("angle") or "definition").strip()[:48],
+            "correct": bool(item.get("correct")),
+            "ts": utc_now(),
+        })
+    if not by_topic:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "no valid topic results provided")
+
+    now_dt = datetime.now(timezone.utc)
+    ts = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        scores = dict(p.get("recap_scores") or {})
+        updates: dict[str, Any] = {}
+        for tid, items in by_topic.items():
+            prev = dict(scores.get(tid) or {})
+            prev_base = prev.get("score")
+            prev_stab = float(prev.get("stability_days") or 4.0)
+            prev_dec = compute_decayed_score(prev_base, prev.get("last_recalled_at"), prev_stab, now_dt=now_dt)
+            old_eff = prev_dec["effective_score"]
+
+            r_total = len(items)
+            r_correct = sum(1 for x in items if x["correct"])
+            round_pct = int(round((r_correct * 100.0) / r_total))
+
+            if old_eff is None:
+                new_score = round_pct
+                new_stab = 5.0 if round_pct >= 80 else 3.5 if round_pct >= 60 else 2.0
+            else:
+                new_score = max(0, min(100, int(round(0.65 * round_pct + 0.35 * old_eff))))
+                if round_pct >= 80:
+                    new_stab = round(min(60.0, max(3.0, prev_stab * 1.40)), 1)
+                elif round_pct >= 60:
+                    new_stab = round(min(60.0, max(2.0, prev_stab * 1.12)), 1)
+                else:
+                    new_stab = round(max(1.5, prev_stab * 0.72), 1)
+
+            seen_prev = [x for x in (prev.get("bullets_seen") or []) if isinstance(x, dict)]
+            seen_merged = [*items, *seen_prev][:50]
+
+            entry = {
+                "score": new_score,
+                "attempts": int(prev.get("attempts") or 0) + 1,
+                "correct_total": int(prev.get("correct_total") or 0) + r_correct,
+                "questions_total": int(prev.get("questions_total") or 0) + r_total,
+                "last_round_correct": r_correct,
+                "last_round_total": r_total,
+                "last_round_score": round_pct,
+                "last_recalled_at": ts,
+                "stability_days": new_stab,
+                "bullets_seen": seen_merged,
+            }
+            scores[tid] = entry
+            updates[tid] = {
+                "old_effective": old_eff,
+                "old_base": prev_dec["base_score"],
+                "new_score": new_score,
+                "new_effective": new_score,
+                "round_correct": r_correct,
+                "round_total": r_total,
+                "round_pct": round_pct,
+                "stability_days": new_stab,
+                "attempts": entry["attempts"],
+            }
+        p["recap_scores"] = scores
+        return updates
+
+    prog, updates = update_progress(ctx.progress_path, mutate)
+    return {"ok": True, "updates": updates, "progress": prog}
+
+
+def handle_recap_clear(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    topic_id = _s(body, "topic_id")
+
+    def mutate(p: dict[str, Any]) -> dict[str, Any]:
+        scores = dict(p.get("recap_scores") or {})
+        if topic_id:
+            scores.pop(topic_id, None)
+        else:
+            scores = {}
+        p["recap_scores"] = scores
+        return {"cleared": topic_id or "all"}
+
+    prog, res = update_progress(ctx.progress_path, mutate)
+    return {"ok": True, **res, "progress": prog}

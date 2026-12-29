@@ -16,6 +16,7 @@ from core.backend.prompts import (
     _is_near_duplicate, build_ai_flashcard_prompts, build_ask_selection_system_prompt, build_checklist_mcq_prompts,
     build_explain_prompts, build_flashcard_draft_prompts, build_free_chat_system_prompt, build_grader_prompt, build_mcq_grader_prompt,
     build_mindmap_prompts, build_practice_prompts, build_proof_grader_prompt, build_quick_learn_prompts,
+    build_recap_generate_prompts, build_recap_reteach_prompts,
     build_reschedule_plan_prompts, build_study_note_prompts, build_textbook_prompts, build_tutor_prompt,
     build_unit_checklist_prompts, build_unit_mcq_prompts, build_video_note_prompts, build_voice_ask_prompts, build_voice_reflection_prompts,
     clean_str_list, extract_structured_paragraphs, gather_item_context, require_item, require_unit, strip_html_tags,
@@ -1456,3 +1457,126 @@ def handle_tts(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
     except RuntimeError as exc:
         raise ApiError(HTTPStatus.BAD_GATEWAY, str(exc)) from exc
     return {**audio, "model": model, "voice": voice}
+
+
+_RECAP_ANGLES = ("definition", "comparison", "direction / formula", "example / scenario", "cause & effect", "exam trap")
+
+
+def handle_recap_generate(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key("No GEMINI_API_KEY configured. Open Settings to add your Gemini API key.")
+    raw_ids = body.get("topic_ids") or []
+    topic_ids = [str(x).strip() for x in raw_ids if str(x).strip()]
+    if not topic_ids:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "select at least one topic to recap.")
+    count = max(3, min(15, int(body.get("count") or 8)))
+    focus = _s(body, "focus", "balanced").lower()
+    if focus not in ("balanced", "missed"):
+        focus = "balanced"
+    focus_bullets = [x for x in (body.get("focus_bullets") or []) if isinstance(x, dict)]
+
+    mod_by_id = {str(m.get("id")): m for m in (ctx.curriculum.get("modules") or [])}
+    selected_mods = [mod_by_id[tid] for tid in topic_ids if tid in mod_by_id]
+    if not selected_mods:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "no matching modules found for selected topic_ids.")
+
+    prog = load_progress(ctx.progress_path)
+    recap_scores = prog.get("recap_scores") or {}
+    angle_history: dict[str, list[dict[str, Any]]] = {}
+    notes_by_mod: dict[str, str] = {}
+    for m in selected_mods:
+        mid = str(m.get("id"))
+        seen = (recap_scores.get(mid) or {}).get("bullets_seen") or []
+        if isinstance(seen, list) and seen:
+            angle_history[mid] = seen[:16]
+        note_txt = str((prog.get("notes") or {}).get(mid) or "").strip()
+        if note_txt:
+            notes_by_mod[mid] = note_txt
+
+    sys_p, user_p = build_recap_generate_prompts(
+        selected_mods,
+        ctx.manifest,
+        count=count,
+        focus=focus,
+        angle_history=angle_history,
+        focus_bullets=focus_bullets,
+        notes_by_module=notes_by_mod,
+    )
+    titles_label = ", ".join(str(m.get("title") or m.get("id"))[:32] for m in selected_mods[:3])
+    if len(selected_mods) > 3:
+        titles_label += f" +{len(selected_mods) - 3}"
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p,
+        action="recap_generate",
+        subject=ctx.slug,
+        item_id=selected_mods[0]["id"],
+        item_title=f"recap: {titles_label}",
+        temp=0.45,
+        err="failed to generate recap questions",
+    )
+    raw_qs = parsed.get("questions") if isinstance(parsed, dict) else []
+    valid_ids = {str(m.get("id")) for m in selected_mods}
+    cleaned: list[dict[str, Any]] = []
+    for idx, q in enumerate(raw_qs or []):
+        if not isinstance(q, dict):
+            continue
+        q_text = str(q.get("question") or "").strip()
+        opts = [str(o or "").strip() for o in (q.get("options") or [])][:4]
+        if not q_text or len(opts) < 2:
+            continue
+        while len(opts) < 4:
+            opts.append("None of the above")
+        c_idx = q.get("correct_index", 0)
+        try:
+            c_idx = int(c_idx)
+        except (TypeError, ValueError):
+            c_idx = 0
+        c_idx = max(0, min(len(opts) - 1, c_idx))
+        tid = str(q.get("topic_id") or "").strip()
+        if tid not in valid_ids:
+            tid = selected_mods[idx % len(selected_mods)]["id"]
+        angle = str(q.get("angle") or "definition").strip().lower()
+        if angle not in _RECAP_ANGLES:
+            angle = _RECAP_ANGLES[idx % len(_RECAP_ANGLES)]
+        cleaned.append({
+            "id": str(q.get("id") or f"rq-{idx + 1}"),
+            "topic_id": tid,
+            "topic_title": str(q.get("topic_title") or mod_by_id.get(tid, {}).get("title") or tid).strip(),
+            "bullet": str(q.get("bullet") or "").strip(),
+            "angle": angle,
+            "question": q_text,
+            "options": opts,
+            "correct_index": c_idx,
+            "explanation": str(q.get("explanation") or "").strip(),
+            "reteach": str(q.get("reteach") or "").strip(),
+        })
+    if not cleaned:
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned no valid recap questions — try again.")
+    return {"questions": cleaned, "model": model}
+
+
+def handle_recap_reteach(ctx: Any, body: dict[str, Any]) -> dict[str, Any]:
+    api_key, _ = require_api_key("No GEMINI_API_KEY configured. Open Settings to add your Gemini API key.")
+    raw_results = body.get("results") or []
+    results = [r for r in raw_results if isinstance(r, dict)]
+    if not results:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "results list is required to reteach.")
+    sys_p, user_p = build_recap_reteach_prompts(results, ctx.manifest)
+    first_tid = str(results[0].get("topic_id") or "")
+    parsed, model = _ask_json(
+        api_key, sys_p, user_p,
+        action="recap_reteach",
+        subject=ctx.slug,
+        item_id=first_tid,
+        item_title="recap reteach",
+        temp=0.4,
+        err="failed to generate personalized reteach",
+    )
+    if not isinstance(parsed, dict):
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "gemini returned invalid reteach format.")
+    return {
+        "summary": str(parsed.get("summary") or "").strip(),
+        "missed_reteach": [x for x in (parsed.get("missed_reteach") or []) if isinstance(x, dict)],
+        "right_reinforce": [x for x in (parsed.get("right_reinforce") or []) if isinstance(x, dict)],
+        "cross_connections": clean_str_list(parsed.get("cross_connections"))[:4],
+        "model": model,
+    }

@@ -935,3 +935,195 @@ def build_voice_ask_prompts(
         "Listen to the learner's spoken question (or read their text question if provided) and return the JSON response now."
     )
     return sys_p, user_p
+
+
+def _extract_module_bullets(mod: dict[str, Any], max_bullets: int = 16) -> list[str]:
+    bullets: list[str] = []
+    seen: set[str] = set()
+    for u in (mod.get("units") or []):
+        for lo in (u.get("lo_items") or []):
+            txt = str(lo.get("text") or "").strip() if isinstance(lo, dict) else str(lo).strip()
+            if txt and txt.lower() not in seen:
+                seen.add(txt.lower())
+                bullets.append(txt[:220])
+        for h in (u.get("headings") or []):
+            txt = str(h.get("title") or "").strip() if isinstance(h, dict) else str(h).strip()
+            if txt and txt.lower() not in seen:
+                seen.add(txt.lower())
+                bullets.append(txt[:160])
+        if len(bullets) >= max_bullets:
+            break
+    if not bullets:
+        for u in (mod.get("units") or []):
+            t = str(u.get("title") or "").strip()
+            if t and t.lower() not in seen:
+                seen.add(t.lower())
+                bullets.append(t[:160])
+    return bullets[:max_bullets]
+
+
+def build_recap_generate_prompts(
+    modules: list[dict[str, Any]],
+    subject: dict[str, Any] | None = None,
+    *,
+    count: int = 8,
+    focus: str = "balanced",
+    angle_history: dict[str, list[dict[str, Any]]] | None = None,
+    focus_bullets: list[dict[str, str]] | None = None,
+    notes_by_module: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    topic_blocks: list[str] = []
+    notes_map = notes_by_module or {}
+    hist_map = angle_history or {}
+
+    for m in modules:
+        mid = str(m.get("id") or "")
+        title = str(m.get("title") or mid)
+        bullets = _extract_module_bullets(m, max_bullets=14)
+        snippet_parts: list[str] = []
+        for u in (m.get("units") or [])[:4]:
+            raw = str(u.get("search_text") or "").strip()
+            if not raw and u.get("html"):
+                raw = strip_html_tags(str(u.get("html")))
+            if raw:
+                snippet_parts.append(raw[:900])
+        snippet = " ".join(snippet_parts)[:2200]
+        if notes_map.get(mid):
+            snippet = (notes_map[mid][:900] + "\n" + snippet)[:2600]
+
+        seen_pairs = hist_map.get(mid) or []
+        seen_lines = [
+            f"  - [{x.get('angle', 'definition')}] {str(x.get('bullet', ''))[:100]} ({'right' if x.get('correct') else 'MISSED'})"
+            for x in seen_pairs[:12]
+            if isinstance(x, dict) and x.get("bullet")
+        ]
+        seen_block = ("\nPreviously tested (pick a DIFFERENT angle!):\n" + "\n".join(seen_lines)) if seen_lines else ""
+        bullet_lines = "\n".join(f"  - {b}" for b in bullets) or f"  - {title}"
+        topic_blocks.append(
+            f"TOPIC_ID: {mid}\nTITLE: {title}\nKEY BULLET POINTS / LOs:\n{bullet_lines}\n"
+            f"SUMMARY CONTEXT:\n{snippet or title}{seen_block}"
+        )
+
+    focus_block = ""
+    if focus_bullets:
+        f_lines = "\n".join(
+            f"- [{fb.get('topic_id', '')}] {fb.get('bullet', '')} (previously tested via angle: {fb.get('angle', 'definition')} — use a DIFFERENT angle!)"
+            for fb in focus_bullets[:14]
+        )
+        focus_block = f"\n\nPRIORITY MISSED BULLETS TO RE-TEST FROM NEW ANGLES:\n{f_lines}\n"
+    elif focus == "missed":
+        focus_block = "\n\nFOCUS MODE: Prioritize any previously MISSED bullet points above, testing them from fresh angles.\n"
+
+    sys_p = (
+        f"You are an encouraging, crystal-clear {p['role']} designing a rapid active-recall recap session "
+        "in the exact style of easy Kaplan Schweser module quiz questions.\n"
+        "RULES:\n"
+        f"1. Generate EXACTLY {count} EASY, fast recall 4-option multiple-choice questions spread evenly across the selected TOPIC_IDs.\n"
+        "2. Style: Kaplan Schweser quick-recall — short readable stem (1-2 sentences), straightforward core concept check, NO marathon calculations, NO obscure trick wording. Build genuine confidence while catching fuzzy recall.\n"
+        "3. Rotate and vary ANGLES across the bullet points so you hit concepts from different perspectives. Allowed `angle` values:\n"
+        '   "definition", "comparison", "direction / formula", "example / scenario", "cause & effect", "exam trap"\n'
+        "4. If a bullet point was previously tested, pick a DIFFERENT `angle` than before.\n"
+        "5. Provide 4 concise, plausible options (`options` array of length 4) with a single unambiguous `correct_index` (0..3). Never include 'A)'/'B)' prefixes inside the option text.\n"
+        "6. Wrap any inline math formulas in \\(...\\) and never break JSON escapes.\n"
+        "7. For every question, include:\n"
+        "   - `explanation`: 1-2 crisp sentences explaining why the right answer is right.\n"
+        "   - `reteach`: 2 short bullet points (markdown `- `) that quickly reteach the underlying concept in plain English.\n"
+        "RETURN VALID JSON ONLY matching this exact schema:\n"
+        '{\n'
+        '  "questions": [\n'
+        '    {\n'
+        '      "id": "q1",\n'
+        '      "topic_id": "<exact TOPIC_ID>",\n'
+        '      "topic_title": "<topic title>",\n'
+        '      "bullet": "<short 5-14 word bullet point being tested>",\n'
+        '      "angle": "<one of the 6 angles>",\n'
+        '      "question": "<easy Kaplan-style question stem>",\n'
+        '      "options": ["<opt 0>", "<opt 1>", "<opt 2>", "<opt 3>"],\n'
+        '      "correct_index": 0,\n'
+        '      "explanation": "<short explanation>",\n'
+        '      "reteach": "<2 short plain-English reteach bullets>"\n'
+        '    }\n'
+        '  ]\n'
+        '}'
+    )
+    user_p = (
+        "SELECTED TOPICS:\n\n"
+        + "\n\n---\n\n".join(topic_blocks)
+        + focus_block
+        + f"\n\nGenerate EXACTLY {count} easy Kaplan-style recall questions covering these topics and return valid JSON."
+    )
+    return sys_p, user_p
+
+
+def build_recap_reteach_prompts(
+    results: list[dict[str, Any]],
+    subject: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    p = _persona(subject)
+    wrong_lines: list[str] = []
+    right_lines: list[str] = []
+    topic_titles: list[str] = []
+
+    for r in results:
+        tt = str(r.get("topic_title") or r.get("topic_id") or "").strip()
+        if tt and tt not in topic_titles:
+            topic_titles.append(tt)
+        bullet = str(r.get("bullet") or "").strip()
+        angle = str(r.get("angle") or "definition").strip()
+        q = str(r.get("question") or "").strip()[:260]
+        picked = str(r.get("picked_text") or "").strip()[:140]
+        correct_txt = str(r.get("correct_text") or "").strip()[:140]
+        line = (
+            f"- Topic: {tt} | Bullet: {bullet} | Angle: {angle}\n"
+            f"  Q: {q}\n"
+            f"  Learner picked: \"{picked}\" | Correct: \"{correct_txt}\""
+        )
+        if r.get("correct"):
+            right_lines.append(line)
+        else:
+            wrong_lines.append(line)
+
+    sys_p = (
+        f"You are an encouraging, sharp {p['role']} debriefing a learner immediately after an easy Kaplan-style recall recap.\n"
+        "Your job is to RETEACH based on exactly what they got WRONG and RIGHT — approaching each concept from a FRESH, intuitive angle so it actually sticks.\n"
+        "RULES:\n"
+        "1. Keep everything punchy, scannable, plain-English, and easy to read (no walls of text).\n"
+        "2. Wrap any math in \\(...\\) inline or $$...$$ display.\n"
+        "3. For EVERY missed item in `missed_reteach`, re-explain the bullet from a DIFFERENT angle than `angle_used`, give a memorable `memory_hook` (short analogy, mnemonic, or exam cue), and give a tiny 1-line `quick_check` contrast/rule.\n"
+        "4. For items they got RIGHT, put concise reinforcement in `right_reinforce` with a `next_trap` warning about the common Kaplan/exam twist on that exact bullet.\n"
+        "5. If 2+ topics were tested, include 1-2 short `cross_connections` linking how those topics relate.\n"
+        "RETURN VALID JSON ONLY matching this exact schema:\n"
+        '{\n'
+        '  "summary": "<1-2 crisp sentences summarizing what stuck and what to tighten up>",\n'
+        '  "missed_reteach": [\n'
+        '    {\n'
+        '      "topic_id": "<topic_id if known>",\n'
+        '      "topic_title": "<topic title>",\n'
+        '      "bullet": "<bullet point>",\n'
+        '      "angle_used": "<angle that was asked>",\n'
+        '      "new_angle": "<fresh angle used to reteach>",\n'
+        '      "explanation": "<2-3 crisp sentences reteaching clearly from the new angle>",\n'
+        '      "memory_hook": "<short sticky hook, analogy, or exam cue>",\n'
+        '      "quick_check": "<1-line rule to verify recall next time>"\n'
+        '    }\n'
+        '  ],\n'
+        '  "right_reinforce": [\n'
+        '    {\n'
+        '      "topic_title": "<topic title>",\n'
+        '      "bullet": "<bullet point>",\n'
+        '      "takeaway": "<1 crisp reinforcement line>",\n'
+        '      "next_trap": "<1 crisp exam trap/twist to watch for>"\n'
+        '    }\n'
+        '  ],\n'
+        '  "cross_connections": ["<short cross-topic connection>"]\n'
+        '}'
+    )
+    user_p = (
+        f"TOPICS COVERED: {', '.join(topic_titles)}\n"
+        f"SCORE: {len(right_lines)}/{len(results)} correct\n\n"
+        f"MISSED ({len(wrong_lines)}):\n" + ("\n".join(wrong_lines) if wrong_lines else "(None — perfect round!)")
+        + f"\n\nGOT RIGHT ({len(right_lines)}):\n" + ("\n".join(right_lines) if right_lines else "(None yet)")
+        + "\n\nReturn the personalized reteach debrief JSON now."
+    )
+    return sys_p, user_p

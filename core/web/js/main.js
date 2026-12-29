@@ -26,6 +26,7 @@ import { renderSkillsOverview } from "./views/skills.js";
 import { renderDeadlinesPage } from "./views/deadlines.js";
 import { renderCalendarPage } from "./views/calendar.js";
 import { renderErrorLogPage } from "./views/errorLog.js";
+import { renderRecapPage } from "./views/recap.js";
 import { renderUsagePage } from "./views/usage.js";
 import { renderObjectivePage } from "./views/objective.js";
 import { renderModulePage } from "./views/module.js";
@@ -38,6 +39,7 @@ function renderAll() {
   renderBreadcrumbs();
   const { view, id } = state.route;
   if (view === "dashboard") renderDashboard();
+  else if (view === "recap") renderRecapPage();
   else if (view === "deadlines") renderDeadlinesPage();
   else if (view === "calendar") renderCalendarPage();
   else if (view === "error-log") renderErrorLogPage();

@@ -510,3 +510,61 @@ export function buildGraphModel() {
 
   return { nodes, edges };
 }
+
+export function getTopicRecapDecay(moduleId) {
+  const entry = state.progress?.recap_scores?.[moduleId];
+  if (!entry || typeof entry.score !== "number") {
+    return {
+      ...computeDecay(null, null, 4.0),
+      attempts: 0,
+      questionsTotal: 0,
+      correctTotal: 0,
+      lastRoundScore: null,
+      missedBulletsCount: 0,
+      lastRecalledAt: null,
+    };
+  }
+  const dec = computeDecay(entry.score, entry.last_recalled_at, entry.stability_days || 4.0);
+  const seen = Array.isArray(entry.bullets_seen) ? entry.bullets_seen : [];
+  const missedCount = seen.filter((x) => x && x.correct === false).length;
+  return {
+    ...dec,
+    attempts: Number(entry.attempts || 0),
+    questionsTotal: Number(entry.questions_total || 0),
+    correctTotal: Number(entry.correct_total || 0),
+    lastRoundScore: typeof entry.last_round_score === "number" ? entry.last_round_score : null,
+    missedBulletsCount: missedCount,
+    lastRecalledAt: entry.last_recalled_at || null,
+  };
+}
+
+export function getRecapSummary() {
+  const modules = state.curriculum?.modules || [];
+  let sumEff = 0;
+  let recappedCount = 0;
+  let dueCount = 0;
+  let fadingCount = 0;
+  let freshCount = 0;
+  let totalQuestions = 0;
+
+  for (const m of modules) {
+    const r = getTopicRecapDecay(m.id);
+    totalQuestions += r.questionsTotal;
+    if (r.effective !== null) {
+      recappedCount += 1;
+      sumEff += r.effective;
+      if (r.state === "due" || r.effective < 60) dueCount += 1;
+      else if (r.state === "fading" || r.effective < 80) fadingCount += 1;
+      else freshCount += 1;
+    }
+  }
+  return {
+    avgEffective: recappedCount ? Math.round(sumEff / recappedCount) : null,
+    recappedCount,
+    dueCount,
+    fadingCount,
+    freshCount,
+    totalTopics: modules.length,
+    totalQuestions,
+  };
+}

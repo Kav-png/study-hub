@@ -3,7 +3,7 @@
 import { lucide } from "../icons.js";
 import { state } from "../state.js";
 import { downloadJson, formatUsd } from "../api.js";
-import { computeReadiness, getItemDecay, getUnitDecay, decayPillHtml } from "../domain.js";
+import { computeReadiness, getItemDecay, getUnitDecay, getRecapSummary, decayPillHtml } from "../domain.js";
 import { escapeHtml, showToast, fillClass } from "../components/ui.js";
 
 export const appHooks = {
@@ -21,7 +21,7 @@ export function registerAppHooks(hooks) {
 export function parseHash() {
   const parts = (location.hash || "#dashboard").replace(/^#/, "").split("/").filter(Boolean);
   const view = parts[0] || "dashboard";
-  if (["dashboard", "skills", "deadlines", "calendar", "error-log", "usage"].includes(view)) return { view, id: null, anchor: null };
+  if (["dashboard", "recap", "skills", "deadlines", "calendar", "error-log", "usage"].includes(view)) return { view, id: null, anchor: null };
   if (view === "graph") return { view: "graph", id: parts[1] || null, anchor: null };
   if (view === "study-notes") return { view, id: parts[1] || null, anchor: parts[2] || null };
   if ((view === "objective" || view === "module") && parts[1]) {
@@ -78,8 +78,11 @@ export function renderSidebar() {
   );
 
   const openErrors = (state.progress?.error_log || []).filter((e) => !e.resolved).length;
+  const recapSum = getRecapSummary();
+  const recapDueTotal = recapSum.dueCount + recapSum.fadingCount;
   const topLinks = [
     ["dashboard", "layout-dashboard", "dashboard", ""],
+    ["recap", "rotate-ccw", "recap", recapDueTotal > 0 ? `<span class="weight-tag">${recapDueTotal} due</span>` : ""],
     ...(studyPaths.length
       ? [["study-notes", "book-marked", "study notes", totalSnCards ? `<span class="weight-tag">${totalSnCards} cards</span>` : ""]]
       : []),
@@ -206,6 +209,7 @@ export function renderBreadcrumbs() {
   const hubPrefix = `<a href="/" title="all workspaces">hub</a> <span>/</span> `;
   const simple = {
     dashboard: ["layout-dashboard", "dashboard", false],
+    recap: ["rotate-ccw", "recap", true],
     deadlines: ["clock", "deadlines", true],
     calendar: ["calendar", "calendar", true],
     "error-log": ["alert-triangle", "error log", true],
